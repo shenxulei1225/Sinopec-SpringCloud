@@ -4,6 +4,13 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.common.pojo.PageResult;
+import cn.cheers.x.framework.tenant.core.context.TenantContextHolder;
+import cn.cheers.x.module.dynamicbusiness.api.alarm.AlarmCatalogWriteRpcApi;
+import cn.cheers.x.module.dynamicbusiness.api.alarm.dto.AlarmCatalogOpenReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.alarm.dto.AlarmCatalogOperateReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.alarm.dto.AlarmCatalogRemindItemDTO;
+import cn.cheers.x.module.dynamicbusiness.api.alarm.dto.AlarmCatalogRemindReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.alarm.dto.AlarmCatalogSignalCloseReqDTO;
 import cn.cheers.x.framework.common.util.object.BeanUtils;
 import cn.cheers.x.alarm.controller.admin.vo.alarm.*;
 import cn.cheers.x.alarm.controller.admin.vo.type.AlarmTypeCategoryVO;
@@ -12,16 +19,12 @@ import cn.cheers.x.alarm.controller.admin.vo.type.AlarmTypeModelVO;
 import cn.cheers.x.alarm.convert.AlarmConvert;
 import cn.cheers.x.alarm.dal.dataobject.AlarmAttachmentDO;
 import cn.cheers.x.alarm.dal.dataobject.AlarmDO;
-import cn.cheers.x.alarm.dal.dataobject.LinkageExecutionDO;
 import cn.cheers.x.alarm.dal.mysql.AlarmAttachmentMapper;
-import cn.cheers.x.alarm.dal.mysql.AlarmMapper;
-import cn.cheers.x.alarm.dal.mysql.LinkageExecutionMapper;
 import cn.cheers.x.alarm.enums.AlarmCloseReasonEnum;
 import cn.cheers.x.alarm.enums.AlarmHandleResultEnum;
 import cn.cheers.x.alarm.enums.AlarmLevelEnum;
 import cn.cheers.x.alarm.enums.AlarmSourceEnum;
 import cn.cheers.x.alarm.enums.AlarmStatusEnum;
-import cn.cheers.x.alarm.framework.cache.AlarmQueryCacheService;
 import cn.cheers.x.alarm.service.audit.AlarmAuditService;
 import cn.cheers.x.alarm.service.notify.NotificationService;
 import cn.cheers.x.alarm.service.type.AlarmTypeService;
@@ -40,8 +43,8 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
 import static cn.cheers.x.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -59,11 +62,6 @@ import static cn.cheers.x.alarm.enums.ErrorCodeConstants.*;
 public class AlarmServiceImpl implements AlarmService {
 
     /**
-     * 告警抑制时间窗口（分钟）
-     */
-    private static final int SUPPRESSION_WINDOW_MINUTES = 5;
-
-    /**
      * 告警编码前缀
      */
     private static final String ALARM_CODE_PREFIX = "ALM";
@@ -74,13 +72,7 @@ public class AlarmServiceImpl implements AlarmService {
     private static final String ALARM_CODE_SEQ_KEY_PREFIX = "alarm:code:seq:";
 
     @Resource
-    private AlarmMapper alarmMapper;
-
-    @Resource
     private AlarmAttachmentMapper alarmAttachmentMapper;
-
-    @Resource
-    private LinkageExecutionMapper linkageExecutionMapper;
 
     @Resource
     private AlarmTypeService alarmTypeService;
@@ -101,50 +93,36 @@ public class AlarmServiceImpl implements AlarmService {
     private cn.cheers.x.alarm.service.websocket.AlarmWebSocketService alarmWebSocketService;
 
     @Resource
-    private AlarmQueryCacheService alarmQueryCacheService;
+    private AlarmCatalogWriteRpcApi alarmCatalogWriteRpcApi;
+
+    @Resource
+    private AlarmCatalogReader alarmCatalogReader;
 
     // ========== 告警触发相关 ==========
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AlarmRespVO triggerAlarm(AlarmTriggerReqVO triggerReqVO) {
-        // 1. 校验告警类型是否存在
-        validateAlarmTypeExists(triggerReqVO.getAlarmTypeId());
-        
-        // 2. 校验告警级别是否有效
+        // 告警类型是否属于告警目录，由目录写入判断。这里不再查旧告警类型表。
         validateAlarmLevel(triggerReqVO.getAlarmLevel());
 
-        // 3. 检查告警抑制
-        AlarmDO existingAlarm = checkSuppression(triggerReqVO.getDeviceId(), triggerReqVO.getAlarmTypeId());
-        if (existingAlarm != null) {
-            // 告警被抑制，更新触发次数
-            incrementTriggerCount(existingAlarm.getId());
-            log.info("[triggerAlarm][告警被抑制] deviceId={}, alarmTypeId={}, existingAlarmId={}",
-                    triggerReqVO.getDeviceId(), triggerReqVO.getAlarmTypeId(), existingAlarm.getId());
-            return AlarmConvert.INSTANCE.convert(existingAlarm);
-        }
-
-        // 4. 获取告警类型信息
-        AlarmTypeEntityVO alarmTypeEntity = alarmTypeService.getAlarmTypeEntity(triggerReqVO.getAlarmTypeId());
-        String alarmTypePath = alarmTypeService.getAlarmTypePath(triggerReqVO.getAlarmTypeId());
-
-        // 5. 创建告警
-        AlarmDO alarm = buildAlarmDO(triggerReqVO, alarmTypeEntity, alarmTypePath);
-        alarmMapper.insert(alarm);
-
-        // 6. 记录审计日志（BR-BIZ-008）
-        alarmAuditService.logAlarmCreate(alarm, getClientIpAddress());
-
-        // 7. 推送新告警消息（FR-004：实时告警推送）
-        alarmWebSocketService.pushNewAlarm(alarm);
-
-        // 8. 清除相关缓存（性能优化：新告警会影响统计数据）
-        alarmQueryCacheService.onAlarmStatusChange(alarm.getId());
-
-        log.info("[triggerAlarm][告警触发成功] alarmId={}, alarmCode={}, deviceId={}, alarmTypeId={}",
-                alarm.getId(), alarm.getAlarmCode(), triggerReqVO.getDeviceId(), triggerReqVO.getAlarmTypeId());
-
-        return AlarmConvert.INSTANCE.convert(alarm);
+        // 五分钟内同一设备、同一分类是否并到还开着的记录，由目录写入决定。这里不另记一份。
+        String alarmCode = generateAlarmCode();
+        Long catalogId = openCatalog(
+                triggerReqVO.getAlarmTypeId(),
+                alarmCode,
+                triggerReqVO.getAlarmContent(),
+                triggerReqVO.getAlarmLevel(),
+                triggerReqVO.getAlarmContent(),
+                triggerReqVO.getDeviceId(),
+                triggerReqVO.getLocationId(),
+                triggerReqVO.getTriggerValue(),
+                triggerReqVO.getThresholdValue(),
+                triggerReqVO.getRuleId());
+        log.info("[triggerAlarm][告警已写入告警目录] alarmId={}, alarmCode={}, deviceId={}, alarmTypeId={}",
+                catalogId, alarmCode, triggerReqVO.getDeviceId(), triggerReqVO.getAlarmTypeId());
+        return catalogOpened(catalogId, alarmCode, triggerReqVO.getAlarmTypeId(), triggerReqVO.getAlarmLevel(),
+                triggerReqVO.getAlarmContent(), triggerReqVO.getDeviceId(), AlarmSourceEnum.SYSTEM.getSource());
     }
 
     @Override
@@ -153,61 +131,18 @@ public class AlarmServiceImpl implements AlarmService {
         if (deviceId == null || ruleId == null) {
             throw new ServiceException(400, "消除告警要带设备和规则");
         }
-        AlarmDO alarm = alarmMapper.selectActiveByDeviceAndRule(deviceId, ruleId);
-        if (alarm == null) {
-            return false;
-        }
-        alarm.setAlarmStatus(AlarmStatusEnum.ELIMINATED.getStatus());
-        alarmMapper.updateById(alarm);
-        alarmQueryCacheService.onAlarmStatusChange(alarm.getId());
-        alarmWebSocketService.pushAlarmStatusUpdate(alarm, "ELIMINATE", null, "报警标识已消除");
-        log.info("[eliminateBySignal][告警已消除] alarmId={} deviceId={} ruleId={}", alarm.getId(), deviceId, ruleId);
-        return true;
-    }
-
-    /**
-     * 构建告警 DO 对象（系统自动触发）
-     */
-    private AlarmDO buildAlarmDO(AlarmTriggerReqVO triggerReqVO, AlarmTypeEntityVO alarmTypeEntity, String alarmTypePath) {
-        AlarmDO alarm = new AlarmDO();
-        alarm.setAlarmCode(generateAlarmCode());
-        alarm.setAlarmTypeId(triggerReqVO.getAlarmTypeId());
-        alarm.setAlarmCategoryId(alarmTypeEntity != null ? alarmTypeEntity.getCategoryId() : null);
-        alarm.setAlarmModelId(alarmTypeEntity != null ? alarmTypeEntity.getModelId() : null);
-        alarm.setAlarmTypePath(alarmTypePath);
-        alarm.setAlarmLevel(triggerReqVO.getAlarmLevel());
-        alarm.setAlarmStatus(AlarmStatusEnum.PENDING.getStatus());
-        alarm.setAlarmSource(AlarmSourceEnum.SYSTEM.getSource());
-        alarm.setAlarmContent(triggerReqVO.getAlarmContent());
-        alarm.setDeviceId(triggerReqVO.getDeviceId());
-        alarm.setDeviceName(triggerReqVO.getDeviceName());
-        alarm.setLocationId(triggerReqVO.getLocationId());
-        alarm.setLocationName(triggerReqVO.getLocationName());
-        alarm.setTriggerValue(triggerReqVO.getTriggerValue());
-        alarm.setThresholdValue(triggerReqVO.getThresholdValue());
-        alarm.setTriggerCount(1);
-        alarm.setRuleId(triggerReqVO.getRuleId());
-        alarm.setEscalationLevel(0);
-        return alarm;
+        return closeCatalogBySignal(deviceId, ruleId);
     }
 
     @Override
     public AlarmDO checkSuppression(Long deviceId, Long alarmTypeId) {
-        if (deviceId == null || alarmTypeId == null) {
-            return null;
-        }
-        // 查询5分钟内同设备同类型的活跃告警
-        LocalDateTime startTime = LocalDateTime.now().minusMinutes(SUPPRESSION_WINDOW_MINUTES);
-        return alarmMapper.selectRecentAlarm(deviceId, alarmTypeId, startTime);
+        // 五分钟合并发生在目录写入。这里不查、不返回另一份告警。
+        return null;
     }
 
     @Override
     public void incrementTriggerCount(Long alarmId) {
-        AlarmDO alarm = alarmMapper.selectById(alarmId);
-        if (alarm != null) {
-            alarm.setTriggerCount(alarm.getTriggerCount() + 1);
-            alarmMapper.updateById(alarm);
-        }
+        // 再次出现写在目录记录的脉络里。这里不改另一份次数。
     }
 
     @Override
@@ -255,83 +190,89 @@ public class AlarmServiceImpl implements AlarmService {
         }
     }
 
-    /**
-     * 校验告警是否存在
-     */
-    private AlarmDO validateAlarmExists(Long id) {
-        AlarmDO alarm = alarmMapper.selectById(id);
-        if (alarm == null) {
-            throw exception(ALARM_NOT_EXISTS);
-        }
-        return alarm;
-    }
-
-    /**
-     * 校验告警是否已关闭
-     */
-    private void validateAlarmNotClosed(AlarmDO alarm) {
-        if (AlarmStatusEnum.isClosed(alarm.getAlarmStatus())) {
-            throw exception(ALARM_ALREADY_CLOSED);
-        }
-    }
-
     // ========== 子任务 7.3：人工上报 ==========
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AlarmRespVO reportAlarm(AlarmReportReqVO reportReqVO) {
-        // 1. 校验告警类型是否存在
-        validateAlarmTypeExists(reportReqVO.getAlarmTypeId());
-        
-        // 2. 校验告警级别是否有效
         validateAlarmLevel(reportReqVO.getAlarmLevel());
         
         // 3. 校验附件（BR-VAL-004：最多5个，单个不超过10MB）
         validateAttachments(reportReqVO.getAttachments());
 
-        // 4. 获取告警类型信息
-        AlarmTypeEntityVO alarmTypeEntity = alarmTypeService.getAlarmTypeEntity(reportReqVO.getAlarmTypeId());
-        String alarmTypePath = alarmTypeService.getAlarmTypePath(reportReqVO.getAlarmTypeId());
-
-        // 5. 创建告警
-        AlarmDO alarm = buildAlarmDOFromReport(reportReqVO, alarmTypeEntity, alarmTypePath);
-        alarmMapper.insert(alarm);
-
-        // 6. 保存附件
-        saveAttachments(alarm.getId(), reportReqVO.getAttachments());
-
-        // 7. 记录审计日志（BR-BIZ-008）
-        alarmAuditService.logAlarmCreate(alarm, getClientIpAddress());
-
-        // 8. 推送新告警消息（FR-004：实时告警推送）
-        alarmWebSocketService.pushNewAlarm(alarm);
-
-        // 9. 清除相关缓存（性能优化：新告警会影响统计数据）
-        alarmQueryCacheService.onAlarmStatusChange(alarm.getId());
-
-        log.info("[reportAlarm][人工上报告警成功] alarmId={}, alarmCode={}, reportUserId={}",
-                alarm.getId(), alarm.getAlarmCode(), getLoginUserId());
-
-        return AlarmConvert.INSTANCE.convert(alarm);
+        String alarmCode = generateAlarmCode();
+        Long catalogId = openCatalog(
+                reportReqVO.getAlarmTypeId(),
+                alarmCode,
+                reportReqVO.getAlarmContent(),
+                reportReqVO.getAlarmLevel(),
+                reportReqVO.getAlarmContent(),
+                reportReqVO.getDeviceId(),
+                reportReqVO.getLocationId(),
+                null,
+                null,
+                null);
+        saveAttachments(catalogId, reportReqVO.getAttachments());
+        log.info("[reportAlarm][人工上报已写入告警目录] alarmId={}, alarmCode={}, reportUserId={}",
+                catalogId, alarmCode, getLoginUserId());
+        return catalogOpened(catalogId, alarmCode, reportReqVO.getAlarmTypeId(), reportReqVO.getAlarmLevel(),
+                reportReqVO.getAlarmContent(), reportReqVO.getDeviceId(), AlarmSourceEnum.MANUAL.getSource());
     }
 
     /**
-     * 构建告警 DO 对象（人工上报）
+     * 打开告警目录里的一条记录。返回目录记录编号。
+     * 告警类型编号对不上告警目录分类时，由目录写入拒绝。
      */
-    private AlarmDO buildAlarmDOFromReport(AlarmReportReqVO reportReqVO, AlarmTypeEntityVO alarmTypeEntity, String alarmTypePath) {
-        AlarmDO alarm = AlarmConvert.INSTANCE.convert(reportReqVO);
-        alarm.setAlarmCode(generateAlarmCode());
-        alarm.setAlarmCategoryId(alarmTypeEntity != null ? alarmTypeEntity.getCategoryId() : null);
-        alarm.setAlarmModelId(alarmTypeEntity != null ? alarmTypeEntity.getModelId() : null);
-        alarm.setAlarmTypePath(alarmTypePath);
-        alarm.setAlarmStatus(AlarmStatusEnum.PENDING.getStatus());
-        alarm.setAlarmSource(AlarmSourceEnum.MANUAL.getSource());
-        alarm.setTriggerCount(1);
-        alarm.setEscalationLevel(0);
-        // 设置设备名称和位置名称（可以通过设备服务和位置服务获取，这里暂时留空）
-        // TODO: 调用设备服务获取设备名称
-        // TODO: 调用位置服务获取位置名称
-        return alarm;
+    private Long openCatalog(Long categoryId, String recordCode, String name, String level, String content,
+                             Long deviceId, Long locationId, String triggerValue, String thresholdValue,
+                             Long ruleId) {
+        AlarmCatalogOpenReqDTO req = new AlarmCatalogOpenReqDTO();
+        req.setTenantId(TenantContextHolder.getRequiredTenantId());
+        req.setCategoryId(categoryId);
+        req.setRecordCode(recordCode);
+        req.setName(name);
+        req.setLevel(level);
+        req.setContent(content);
+        req.setDeviceId(deviceId);
+        req.setLocationId(locationId);
+        req.setTriggerValue(triggerValue);
+        req.setThresholdValue(thresholdValue);
+        req.setRuleId(ruleId);
+        return alarmCatalogWriteRpcApi.open(req).getCheckedData();
+    }
+
+    /** 目录记录上的确认、处理或关闭。旧表行不走这里。 */
+    private void catalogOperate(Long entityId, String operationCode, String note) {
+        AlarmCatalogOperateReqDTO req = new AlarmCatalogOperateReqDTO();
+        req.setTenantId(TenantContextHolder.getRequiredTenantId());
+        req.setEntityId(entityId);
+        req.setOperationCode(operationCode);
+        req.setNote(note);
+        alarmCatalogWriteRpcApi.operate(req).getCheckedData();
+    }
+
+    /** 目录里按设备和规则消除。没有记录时是 false，不抛错。 */
+    private boolean closeCatalogBySignal(Long deviceId, Long ruleId) {
+        AlarmCatalogSignalCloseReqDTO req = new AlarmCatalogSignalCloseReqDTO();
+        req.setTenantId(TenantContextHolder.getRequiredTenantId());
+        req.setDeviceId(deviceId);
+        req.setRuleId(ruleId);
+        Boolean closed = alarmCatalogWriteRpcApi.signalClose(req).getCheckedData();
+        return Boolean.TRUE.equals(closed);
+    }
+
+    private static AlarmRespVO catalogOpened(Long id, String alarmCode, Long typeId, String level, String content,
+                                             Long deviceId, String source) {
+        AlarmRespVO vo = new AlarmRespVO();
+        vo.setId(id);
+        vo.setAlarmCode(alarmCode);
+        vo.setAlarmTypeId(typeId);
+        vo.setAlarmLevel(level);
+        vo.setAlarmContent(content);
+        vo.setDeviceId(deviceId);
+        vo.setAlarmStatus(AlarmStatusEnum.PENDING.getStatus());
+        vo.setAlarmSource(source);
+        return vo;
     }
 
     /**
@@ -441,132 +382,27 @@ public class AlarmServiceImpl implements AlarmService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void acknowledgeAlarm(Long id, AlarmAcknowledgeReqVO acknowledgeReqVO) {
-        // 1. 校验告警是否存在
-        AlarmDO alarm = validateAlarmExists(id);
-        
-        // 2. 校验告警是否已关闭
-        validateAlarmNotClosed(alarm);
-        
-        // 3. 校验状态是否可以确认（BR-STA-001：只有待确认状态可以确认）
-        if (!AlarmStatusEnum.canAcknowledge(alarm.getAlarmStatus())) {
-            throw exception(ALARM_STATUS_CANNOT_ACKNOWLEDGE);
-        }
-
-        // 4. 获取当前用户信息
-        Long userId = getLoginUserId();
-        String userName = getUserName(userId);
-
-        // 5. 更新告警状态
-        alarm.setAlarmStatus(AlarmStatusEnum.ACKNOWLEDGED.getStatus());
-        alarm.setAcknowledgeTime(LocalDateTime.now());
-        alarm.setAcknowledgeUserId(userId);
-        alarm.setAcknowledgeUserName(userName);
-        alarm.setAcknowledgeRemark(acknowledgeReqVO != null ? acknowledgeReqVO.getAcknowledgeRemark() : null);
-        alarmMapper.updateById(alarm);
-
-        // 6. 记录审计日志（BR-BIZ-008）
+        // 确认只走告警目录上的「标记处理中」。能不能从当前状态做，由该操作决定。
         String remark = acknowledgeReqVO != null ? acknowledgeReqVO.getAcknowledgeRemark() : null;
-        alarmAuditService.logAlarmAcknowledge(alarm, userId, userName, remark, getClientIpAddress());
-
-        // 7. 推送告警状态更新消息（FR-004：告警状态更新推送）
-        alarmWebSocketService.pushAlarmStatusUpdate(alarm, "ACKNOWLEDGE", userName, remark);
-
-        // 8. 清除相关缓存（性能优化）
-        alarmQueryCacheService.onAlarmStatusChange(id);
-
-        log.info("[acknowledgeAlarm][告警确认成功] alarmId={}, userId={}", id, userId);
+        catalogOperate(id, "mark_handling", remark);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handleAlarm(Long id, AlarmHandleReqVO handleReqVO) {
-        // 1. 校验告警是否存在
-        AlarmDO alarm = validateAlarmExists(id);
-        
-        // 2. 校验告警是否已关闭
-        validateAlarmNotClosed(alarm);
-        
-        // 3. 校验状态是否可以处理（BR-STA-001：只有已确认状态可以处理）
-        if (!AlarmStatusEnum.canHandle(alarm.getAlarmStatus())) {
-            throw exception(ALARM_STATUS_CANNOT_HANDLE);
-        }
-        
-        // 4. 校验处理结果是否有效
+        // 处理同样走「标记处理中」。措施和结果写进该操作的说明。状态是否允许，由该操作决定。
         validateHandleResult(handleReqVO.getHandleResult());
-
-        // 5. 获取当前用户信息
-        Long userId = getLoginUserId();
-        String userName = getUserName(userId);
-
-        // 6. 更新告警状态
-        alarm.setAlarmStatus(AlarmStatusEnum.HANDLING.getStatus());
-        alarm.setHandleTime(LocalDateTime.now());
-        alarm.setHandleUserId(userId);
-        alarm.setHandleUserName(userName);
-        alarm.setHandleMeasure(handleReqVO.getHandleMeasure());
-        alarm.setHandleResult(handleReqVO.getHandleResult());
-        alarmMapper.updateById(alarm);
-
-        // 7. 记录审计日志（BR-BIZ-008）
-        alarmAuditService.logAlarmHandle(alarm, userId, userName, 
-                handleReqVO.getHandleMeasure(), handleReqVO.getHandleResult(), getClientIpAddress());
-
-        // 8. 推送告警状态更新消息（FR-004：告警状态更新推送）
-        alarmWebSocketService.pushAlarmStatusUpdate(alarm, "HANDLE", userName, handleReqVO.getHandleMeasure());
-
-        // 9. 清除相关缓存（性能优化）
-        alarmQueryCacheService.onAlarmStatusChange(id);
-
-        log.info("[handleAlarm][告警处理成功] alarmId={}, userId={}, handleResult={}", 
-                id, userId, handleReqVO.getHandleResult());
+        String note = handleReqVO.getHandleMeasure() + " " + handleReqVO.getHandleResult();
+        catalogOperate(id, "mark_handling", note);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void closeAlarm(Long id, AlarmCloseReqVO closeReqVO) {
-        // 1. 校验告警是否存在
-        AlarmDO alarm = validateAlarmExists(id);
-        
-        // 2. 校验告警是否已关闭
-        validateAlarmNotClosed(alarm);
-        
-        // 3. 校验状态是否可以关闭（BR-STA-001：只有处理中状态可以关闭）
-        if (!AlarmStatusEnum.canClose(alarm.getAlarmStatus())) {
-            throw exception(ALARM_STATUS_CANNOT_CLOSE);
-        }
-        
-        // 4. 校验关闭原因是否有效（BR-STA-002：关闭前必须填写关闭原因）
+        // 关闭只走告警目录上的「关闭」。关闭原因仍要先填。状态是否允许，由该操作决定。
         validateCloseReason(closeReqVO.getCloseReason());
-
-        // 5. 获取当前用户信息
-        Long userId = getLoginUserId();
-        String userName = getUserName(userId);
-
-        // 6. 计算持续时长
-        long durationSeconds = ChronoUnit.SECONDS.between(alarm.getCreateTime(), LocalDateTime.now());
-
-        // 7. 更新告警状态
-        alarm.setAlarmStatus(AlarmStatusEnum.CLOSED.getStatus());
-        alarm.setCloseTime(LocalDateTime.now());
-        alarm.setCloseUserId(userId);
-        alarm.setCloseUserName(userName);
-        alarm.setCloseReason(closeReqVO.getCloseReason());
-        alarm.setCloseRemark(closeReqVO.getCloseRemark());
-        alarm.setDurationSeconds(durationSeconds);
-        alarmMapper.updateById(alarm);
-
-        // 8. 记录审计日志（BR-BIZ-008）
-        alarmAuditService.logAlarmClose(alarm, userId, userName, 
-                closeReqVO.getCloseReason(), closeReqVO.getCloseRemark(), getClientIpAddress());
-
-        // 9. 推送告警状态更新消息（FR-004：告警状态更新推送）
-        alarmWebSocketService.pushAlarmStatusUpdate(alarm, "CLOSE", userName, closeReqVO.getCloseRemark());
-
-        // 10. 清除相关缓存（性能优化）
-        alarmQueryCacheService.onAlarmStatusChange(id);
-
-        log.info("[closeAlarm][告警关闭成功] alarmId={}, userId={}, closeReason={}, durationSeconds={}", 
-                id, userId, closeReqVO.getCloseReason(), durationSeconds);
+        String remark = closeReqVO.getCloseRemark() == null ? "" : closeReqVO.getCloseRemark();
+        catalogOperate(id, "close", closeReqVO.getCloseReason() + " " + remark);
     }
 
     /**
@@ -650,207 +486,54 @@ public class AlarmServiceImpl implements AlarmService {
         return null;
     }
 
-    // ========== 子任务 7.5：查询功能 ==========
-
-    @Override
-    public PageResult<AlarmRespVO> getRealTimeAlarmPage(AlarmPageReqVO pageReqVO) {
-        // 1. 设置只查询实时告警（未关闭）
-        pageReqVO.setRealTimeOnly(true);
-        
-        // 2. 执行分页查询
-        PageResult<AlarmDO> pageResult = alarmMapper.selectPage(pageReqVO);
-        
-        // 3. 转换为响应 VO
-        PageResult<AlarmRespVO> result = AlarmConvert.INSTANCE.convertPage(pageResult);
-        
-        // 4. 为实时告警动态计算持续时间（未关闭的告警 durationSeconds 为 null）
-        if (CollUtil.isNotEmpty(result.getList())) {
-            LocalDateTime now = LocalDateTime.now();
-            for (AlarmRespVO alarmVO : result.getList()) {
-                if (alarmVO.getDurationSeconds() == null && alarmVO.getCreateTime() != null) {
-                    alarmVO.setDurationSeconds(ChronoUnit.SECONDS.between(alarmVO.getCreateTime(), now));
-                }
-            }
-        }
-        
-        log.debug("[getRealTimeAlarmPage][查询实时告警] total={}, pageNo={}, pageSize={}", 
-                result.getTotal(), pageReqVO.getPageNo(), pageReqVO.getPageSize());
-        
-        return result;
-    }
-
-    @Override
-    public PageResult<AlarmRespVO> getHistoricalAlarmPage(AlarmPageReqVO pageReqVO) {
-        // 1. 校验时间范围（BR-VAL-005：历史告警查询时间范围不超过1年）
-        validateTimeRange(pageReqVO.getCreateTimeStart(), pageReqVO.getCreateTimeEnd());
-        
-        // 2. 查询所有告警（包括已关闭）
-        pageReqVO.setRealTimeOnly(false);
-        PageResult<AlarmDO> pageResult = alarmMapper.selectPage(pageReqVO);
-        
-        // 3. 转换为响应 VO
-        PageResult<AlarmRespVO> result = AlarmConvert.INSTANCE.convertPage(pageResult);
-        
-        // 4. 为未关闭的告警动态计算持续时间
-        if (CollUtil.isNotEmpty(result.getList())) {
-            LocalDateTime now = LocalDateTime.now();
-            for (AlarmRespVO alarmVO : result.getList()) {
-                if (alarmVO.getDurationSeconds() == null && alarmVO.getCreateTime() != null) {
-                    alarmVO.setDurationSeconds(ChronoUnit.SECONDS.between(alarmVO.getCreateTime(), now));
-                }
-            }
-        }
-        
-        log.debug("[getHistoricalAlarmPage][查询历史告警] total={}, pageNo={}, pageSize={}", 
-                result.getTotal(), pageReqVO.getPageNo(), pageReqVO.getPageSize());
-        
-        return result;
-    }
-
-    /**
-     * 校验时间范围（BR-VAL-005：历史告警查询时间范围不超过1年）
-     */
-    private void validateTimeRange(LocalDateTime startTime, LocalDateTime endTime) {
-        if (startTime != null && endTime != null) {
-            long daysBetween = ChronoUnit.DAYS.between(startTime, endTime);
-            if (daysBetween > 365) {
-                throw exception(ALARM_QUERY_TIME_RANGE_EXCEED);
-            }
-        }
-    }
-
-    @Override
-    public AlarmDetailRespVO getAlarmDetail(Long id) {
-        // 1. 尝试从缓存获取告警详情（性能优化）
-        AlarmDetailRespVO cachedDetail = alarmQueryCacheService.getAlarmDetailCache(id);
-        if (cachedDetail != null) {
-            // 为未关闭的告警动态计算持续时间
-            if (cachedDetail.getDurationSeconds() == null && cachedDetail.getCreateTime() != null) {
-                cachedDetail.setDurationSeconds(ChronoUnit.SECONDS.between(cachedDetail.getCreateTime(), LocalDateTime.now()));
-            }
-            log.debug("[getAlarmDetail][从缓存获取告警详情] alarmId={}", id);
-            return cachedDetail;
-        }
-        
-        // 2. 查询告警基本信息
-        AlarmDO alarm = validateAlarmExists(id);
-        
-        // 3. 转换为详情 VO
-        AlarmDetailRespVO detailVO = AlarmConvert.INSTANCE.convertDetail(alarm);
-        
-        // 4. 为未关闭的告警动态计算持续时间
-        if (detailVO.getDurationSeconds() == null && detailVO.getCreateTime() != null) {
-            detailVO.setDurationSeconds(ChronoUnit.SECONDS.between(detailVO.getCreateTime(), LocalDateTime.now()));
-        }
-        
-        // 5. 查询附件列表
-        List<AlarmAttachmentDO> attachments = alarmAttachmentMapper.selectListByAlarmId(id);
-        detailVO.setAttachments(AlarmConvert.INSTANCE.convertAttachmentList(attachments));
-        
-        // 6. 查询联动执行记录
-        List<LinkageExecutionDO> linkageExecutions = linkageExecutionMapper.selectListByAlarmId(id);
-        detailVO.setLinkageExecutions(AlarmConvert.INSTANCE.convertLinkageExecutionSimpleList(linkageExecutions));
-        
-        // 7. 设置缓存（性能优化）
-        alarmQueryCacheService.setAlarmDetailCache(id, detailVO);
-        
-        log.debug("[getAlarmDetail][查询告警详情] alarmId={}, alarmCode={}", id, alarm.getAlarmCode());
-        
-        return detailVO;
-    }
-
+    /** 按告警目录编号读那条记录，供通知和联动使用。目录里没有就返回 null。 */
     @Override
     public AlarmDO getAlarm(Long id) {
-        return alarmMapper.selectById(id);
-    }
-
-    @Override
-    public AlarmDO getAlarmByCode(String code) {
-        if (StrUtil.isBlank(code)) {
-            return null;
-        }
-        return alarmMapper.selectByAlarmCode(code);
+        return alarmCatalogReader.read(id);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void checkAndEscalateAlarms() {
-        log.info("[checkAndEscalateAlarms] 开始检查需要升级的告警");
-        
-        int escalatedCount = 0;
-        LocalDateTime now = LocalDateTime.now();
-        
-        // 遍历所有告警级别，检查超时未确认的告警
+        // 超时仍未处理的记录在告警目录。提醒走目录上的超时提醒，级别保持不变。
+        log.info("[checkAndEscalateAlarms] 开始检查需要超时提醒的告警");
+        int reminded = 0;
         for (AlarmLevelEnum levelEnum : AlarmLevelEnum.values()) {
-            // 计算该级别的超时时间点
-            int timeoutMinutes = levelEnum.getEscalationTimeoutMinutes();
-            LocalDateTime timeoutThreshold = now.minusMinutes(timeoutMinutes);
-            
-            // 查询该级别下超时未确认且未升级的告警
-            List<AlarmDO> alarmsToEscalate = alarmMapper.selectList(
-                    new cn.cheers.x.framework.mybatis.core.query.LambdaQueryWrapperX<AlarmDO>()
-                            .eq(AlarmDO::getAlarmStatus, AlarmStatusEnum.PENDING.getStatus())
-                            .eq(AlarmDO::getAlarmLevel, levelEnum.getLevel())
-                            .le(AlarmDO::getCreateTime, timeoutThreshold)
-                            .eq(AlarmDO::getEscalationLevel, 0) // 只处理未升级的告警
-            );
-            
-            if (alarmsToEscalate.isEmpty()) {
-                continue;
+            AlarmCatalogRemindReqDTO req = new AlarmCatalogRemindReqDTO();
+            req.setTenantId(TenantContextHolder.getRequiredTenantId());
+            req.setLevel(levelEnum.getLevel());
+            req.setOlderThanMinutes(levelEnum.getEscalationTimeoutMinutes());
+            List<AlarmCatalogRemindItemDTO> items = alarmCatalogWriteRpcApi.remindOverdue(req).getCheckedData();
+            if (items == null) {
+                items = Collections.emptyList();
             }
-            
-            log.info("[checkAndEscalateAlarms] 发现 {} 条 {} 级别告警需要升级", 
-                    alarmsToEscalate.size(), levelEnum.getName());
-            
-            // 对每条告警进行升级处理
-            for (AlarmDO alarm : alarmsToEscalate) {
-                try {
-                    escalateAlarm(alarm);
-                    escalatedCount++;
-                } catch (Exception e) {
-                    log.error("[checkAndEscalateAlarms] 告警升级失败: alarmId={}, error={}", 
-                            alarm.getId(), e.getMessage());
-                }
+            for (AlarmCatalogRemindItemDTO item : items) {
+                notifyOverdue(item);
+                reminded++;
             }
         }
-        
-        log.info("[checkAndEscalateAlarms] 告警升级检查完成，共升级 {} 条告警", escalatedCount);
+        log.info("[checkAndEscalateAlarms] 超时提醒完成，共 {} 条", reminded);
     }
 
-    /**
-     * 升级单条告警
-     * 
-     * <p>业务规则（BR-BIZ-002）：
-     * 告警升级时保持原有告警级别不变，但通过更强烈的界面闪烁和加大告警音量来提醒值班员，
-     * 同时通知更高级别人员。</p>
-     *
-     * @param alarm 需要升级的告警
-     */
-    private void escalateAlarm(AlarmDO alarm) {
-        log.info("[escalateAlarm] 开始升级告警: alarmId={}, alarmCode={}, level={}", 
-                alarm.getId(), alarm.getAlarmCode(), alarm.getAlarmLevel());
-        
-        // 1. 更新告警升级状态
-        alarm.setEscalationLevel(alarm.getEscalationLevel() + 1);
-        alarm.setEscalationTime(LocalDateTime.now());
-        alarmMapper.updateById(alarm);
-        
-        // 2. 记录审计日志（BR-BIZ-008）
-        alarmAuditService.logAlarmEscalate(alarm);
-        
-        // 3. 发送升级通知（BR-BIZ-002：通知更高级别人员）
+    /** 通知用的临时对象不落库。目录记录才是人要看的告警。 */
+    private void notifyOverdue(AlarmCatalogRemindItemDTO item) {
+        AlarmDO notice = new AlarmDO();
+        notice.setId(item.getId());
+        notice.setAlarmCode(item.getCode());
+        notice.setAlarmLevel(item.getLevel());
+        notice.setAlarmContent(item.getContent());
+        notice.setAlarmTypePath(item.getName());
+        notice.setDeviceName(item.getDevice());
+        notice.setLocationName(item.getLocation());
+        notice.setCreateTime(item.getCreateTime());
+        notice.setEscalationTime(LocalDateTime.now());
+        notice.setEscalationLevel(1);
         try {
-            notificationService.sendEscalationNotification(alarm);
-        } catch (Exception e) {
-            log.error("[escalateAlarm] 发送升级通知失败: alarmId={}, error={}", 
-                    alarm.getId(), e.getMessage());
+            notificationService.sendEscalationNotification(notice);
+        } catch (RuntimeException ex) {
+            log.error("[checkAndEscalateAlarms] 超时提醒通知失败: alarmId={}", item.getId(), ex);
         }
-        
-        // 4. 推送告警升级消息（FR-004：告警升级推送）
-        alarmWebSocketService.pushAlarmEscalation(alarm);
-        
-        log.info("[escalateAlarm] 告警升级完成: alarmId={}, escalationLevel={}", 
-                alarm.getId(), alarm.getEscalationLevel());
+        alarmWebSocketService.pushAlarmEscalation(notice);
     }
 
     // ========== 批量操作相关 ==========
@@ -883,47 +566,6 @@ public class AlarmServiceImpl implements AlarmService {
                 log.warn("[batchCloseAlarms][批量关闭告警失败] alarmId={}, error={}", id, e.getMessage());
             }
         }
-    }
-
-    // ========== 统计查询相关 ==========
-
-    @Override
-    public AlarmCountByLevelVO getRealTimeAlarmCountByLevel() {
-        AlarmCountByLevelVO result = new AlarmCountByLevelVO();
-        
-        // 查询各级别的实时告警数量
-        result.setInfoCount(alarmMapper.countRealTimeAlarmByLevel(AlarmLevelEnum.INFO.getLevel()));
-        result.setWarningCount(alarmMapper.countRealTimeAlarmByLevel(AlarmLevelEnum.WARNING.getLevel()));
-        result.setCriticalCount(alarmMapper.countRealTimeAlarmByLevel(AlarmLevelEnum.CRITICAL.getLevel()));
-        result.setEmergencyCount(alarmMapper.countRealTimeAlarmByLevel(AlarmLevelEnum.EMERGENCY.getLevel()));
-        
-        // 计算总数
-        result.setTotalCount(result.getInfoCount() + result.getWarningCount() 
-                + result.getCriticalCount() + result.getEmergencyCount());
-        
-        return result;
-    }
-
-    @Override
-    public TodayAlarmStatisticsVO getTodayAlarmStatistics() {
-        TodayAlarmStatisticsVO result = new TodayAlarmStatisticsVO();
-        
-        LocalDateTime todayStart = LocalDate.now().atStartOfDay();
-        LocalDateTime todayEnd = todayStart.plusDays(1);
-        
-        // 今日新增告警数量
-        result.setNewCount(alarmMapper.countByCreateTimeBetween(todayStart, todayEnd));
-        
-        // 今日已处理告警数量（状态为 HANDLING 或 CLOSED）
-        result.setHandledCount(alarmMapper.countHandledByTimeBetween(todayStart, todayEnd));
-        
-        // 今日已关闭告警数量
-        result.setClosedCount(alarmMapper.countClosedByTimeBetween(todayStart, todayEnd));
-        
-        // 当前活跃告警数量（未关闭）
-        result.setActiveCount(alarmMapper.countActiveAlarms());
-        
-        return result;
     }
 
 }

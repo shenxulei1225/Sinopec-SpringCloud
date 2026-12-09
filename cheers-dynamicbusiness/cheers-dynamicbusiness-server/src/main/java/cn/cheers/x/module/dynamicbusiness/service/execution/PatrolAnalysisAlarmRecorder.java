@@ -5,9 +5,15 @@ import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityWriteReqDTO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityCreateReqVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityRespVO;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.dal.dataobject.category.CategoryDO;
+import cn.cheers.x.module.dynamicbusiness.dal.mysql.category.CategoryMapper;
+import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmTypeCatalog;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmModelCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityRpcFacadeService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityService;
+import cn.cheers.x.module.dynamicbusiness.service.entity.relation.EntityCategoryRelationService;
 import com.alibaba.fastjson2.JSON;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
@@ -19,11 +25,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 智能分析步骤写成告警时，另记一条巡检异常记录，并挂到这次任务的执行设备上。
+ * 智能分析步骤写成告警时，另记一条巡检异常记录，并挂到这次任务的执行设备上；
+ * 同时在动态业务告警目录写一条记录，返回告警编号供步骤结果戳上 alarmId。
  * <p>这条异常写下分析能力名称、说明、检测框、来自哪次任务的哪一步，以及任务里已有照片的地址。
  * 同一条分析只记一次。正常结果不记。
- * <p>不负责：设备故障上报、改步骤上的分析结果、在路线回放上画告警、另存照片文件。
- * <p>禁止：对不上唯一执行设备还建一条没挂设备的异常；没有分析任务编号或能力名称就编一个。
+ * <p>不负责：设备故障上报、改步骤上的分析结果、在路线回放上画告警、另存照片文件、写 cheers-alarm 旧表。
+ * <p>禁止：对不上唯一执行设备还建一条没挂设备的异常；没有分析任务编号或能力名称就编一个；
+ * 缺告警型号或「智能分析」分类时静默跳过告警目录写入。
  */
 @Service
 public class PatrolAnalysisAlarmRecorder {
@@ -51,6 +59,10 @@ public class PatrolAnalysisAlarmRecorder {
     private EntityService entityService;
     @Resource
     private EntityRpcFacadeService entityRpcFacadeService;
+    @Resource
+    private CategoryMapper categoryMapper;
+    @Resource
+    private EntityCategoryRelationService entityCategoryRelationService;
 
     static boolean isAlarm(Map<String, Object> payload) {
         return payload != null && "告警".equals(text(payload.get("analysisResult")));
@@ -74,8 +86,10 @@ public class PatrolAnalysisAlarmRecorder {
 
     /**
      * 步骤结果已经写成告警之后调用。缺分析任务编号、能力名称、步骤或执行设备则报错，不建空挂异常。
+     *
+     * @return 动态业务告警目录记录编号；已记过则返回已有告警编号
      */
-    public void record(EntityRespVO executionRecord, String inspectionItemTitle, Map<String, Object> payload) {
+    public Long record(EntityRespVO executionRecord, String inspectionItemTitle, Map<String, Object> payload) {
         String jobNo = text(payload.get("analysisJobNo"));
         if (!StringUtils.hasText(jobNo)) {
             throw new ServiceException(400, "分析告警没有分析任务编号，不能记入异常记录");
@@ -86,46 +100,113 @@ public class PatrolAnalysisAlarmRecorder {
             throw new ServiceException(400, "分析告警没有步骤编号，不能记入异常记录");
         }
         String anomalyCode = ALARM_CODE_PREFIX + jobNo;
-        if (alreadyRecorded(anomalyCode)) {
-            return;
-        }
         EntityRespVO task = requireTask(executionRecord);
         String taskName = task.getName();
         if (!StringUtils.hasText(taskName)) {
             throw new ServiceException(400, "这次任务没有名称，分析告警不能记入异常记录");
         }
         long equipmentId = requireSingleExecutionEquipmentId(executionDeviceBinding(task));
-        EntityCreateReqVO create = new EntityCreateReqVO();
-        Map<String, Object> base = new LinkedHashMap<>();
-        base.put("entityTypeCode", ANOMALY_TYPE);
-        base.put("modelId", entityRpcFacadeService.getModelIdByCode(MODEL_CODE));
         String note = noteOf(payload);
-        base.put("name", alarmTitle(capabilityName, inspectionItemTitle, note));
-        base.put("code", anomalyCode);
-        base.put("status", 1);
+        String title = alarmTitle(capabilityName, inspectionItemTitle, note);
         Long facilityId = facilityOf(executionRecord);
+        if (!alreadyRecorded(anomalyCode)) {
+            EntityCreateReqVO create = new EntityCreateReqVO();
+            Map<String, Object> base = new LinkedHashMap<>();
+            base.put("entityTypeCode", ANOMALY_TYPE);
+            base.put("modelId", entityRpcFacadeService.getModelIdByCode(MODEL_CODE));
+            base.put("name", title);
+            base.put("code", anomalyCode);
+            base.put("status", 1);
+            if (facilityId != null) {
+                base.put(FacilityOwningFieldCodes.FIELD_CODE, FacilityOwningFieldCodes.toApiRef(facilityId));
+            }
+            create.setBaseFields(base);
+            Map<String, Object> facts = new LinkedHashMap<>();
+            facts.put(FACT_CAPABILITY_NAME, capabilityName);
+            facts.put(FACT_NOTE, note);
+            facts.put(FACT_PHOTO_URL, text(payload.get("photoUrl")));
+            if (payload.get("detections") != null) {
+                facts.put(FACT_DETECTIONS, payload.get("detections"));
+            }
+            facts.put(FACT_TASK_ID, task.getId());
+            facts.put(FACT_TASK_NAME, taskName.trim());
+            facts.put(FACT_EXECUTION_RECORD_ID, executionRecord.getId());
+            facts.put(FACT_STEP_CODE, stepCode);
+            facts.put(FACT_STEP_TITLE, text(inspectionItemTitle));
+            create.setCustomFields(facts);
+            Long anomalyId = entityService.create(create);
+            if (anomalyId == null || anomalyId <= 0) {
+                throw new ServiceException(500, "分析告警写入异常记录失败");
+            }
+            attachToEquipment(equipmentId, anomalyId);
+        }
+        return writeAlarmCatalog(anomalyCode, title, note, equipmentId, facilityId);
+    }
+
+    /**
+     * 在告警目录写入一条记录；同编码已存在则复用编号。
+     * 分类挂 AlarmTypeCatalog.ANALYSIS（智能分析）；缺型号或缺分类时报错，不静默跳过。
+     */
+    private Long writeAlarmCatalog(String recordCode, String title, String content,
+                                   long equipmentId, Long facilityId) {
+        EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmFieldCodes.DIRECTORY);
+        if (existing != null && existing.getId() != null) {
+            return existing.getId();
+        }
+        Long categoryId = requireAnalysisCategoryId();
+        Long modelId = entityRpcFacadeService.getModelIdByCode(AlarmModelCodes.ALARM_RECORD);
+        EntityCreateReqVO create = new EntityCreateReqVO();
+        create.setRegistryCode(AlarmFieldCodes.DIRECTORY);
+        Map<String, Object> base = new LinkedHashMap<>();
+        base.put("entityTypeCode", AlarmFieldCodes.DIRECTORY);
+        base.put("modelId", modelId);
+        base.put("name", title);
+        base.put("code", recordCode);
+        base.put("status", 1);
         if (facilityId != null) {
             base.put(FacilityOwningFieldCodes.FIELD_CODE, FacilityOwningFieldCodes.toApiRef(facilityId));
         }
         create.setBaseFields(base);
-        Map<String, Object> facts = new LinkedHashMap<>();
-        facts.put(FACT_CAPABILITY_NAME, capabilityName);
-        facts.put(FACT_NOTE, note);
-        facts.put(FACT_PHOTO_URL, text(payload.get("photoUrl")));
-        if (payload.get("detections") != null) {
-            facts.put(FACT_DETECTIONS, payload.get("detections"));
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put(AlarmFieldCodes.CONTENT, content);
+        fields.put(AlarmFieldCodes.TYPE, AlarmTypeCatalog.ANALYSIS);
+        fields.put(AlarmFieldCodes.LEVEL, AlarmTypeCatalog.LEVEL_ABNORMAL);
+        fields.put(AlarmFieldCodes.HANDLING_STATUS, AlarmTypeCatalog.HANDLING_OPEN);
+        fields.put(AlarmFieldCodes.REVIEW_STATUS, AlarmTypeCatalog.REVIEW_PENDING);
+        fields.put(AlarmFieldCodes.HANDLING_TRACE, "");
+        Map<String, Object> deviceRef = new LinkedHashMap<>(2);
+        deviceRef.put("entityTypeCode", EQUIPMENT_TYPE);
+        deviceRef.put("id", equipmentId);
+        fields.put(AlarmFieldCodes.DEVICE, deviceRef);
+        create.setCustomFields(fields);
+        Long alarmId = entityService.create(create);
+        if (alarmId == null || alarmId <= 0) {
+            throw new ServiceException(500, "分析告警写入告警目录失败");
         }
-        facts.put(FACT_TASK_ID, task.getId());
-        facts.put(FACT_TASK_NAME, taskName.trim());
-        facts.put(FACT_EXECUTION_RECORD_ID, executionRecord.getId());
-        facts.put(FACT_STEP_CODE, stepCode);
-        facts.put(FACT_STEP_TITLE, text(inspectionItemTitle));
-        create.setCustomFields(facts);
-        Long anomalyId = entityService.create(create);
-        if (anomalyId == null || anomalyId <= 0) {
-            throw new ServiceException(500, "分析告警写入异常记录失败");
+        entityCategoryRelationService.associate(alarmId, categoryId, AlarmFieldCodes.DIRECTORY);
+        return alarmId;
+    }
+
+    /**
+     * 解析告警分类「智能分析」。优先认 AlarmTypeCatalog.ANALYSIS；没有就报错。
+     * 分类应由开通或 V324 种子写入，运行时不插入。
+     */
+    Long requireAnalysisCategoryId() {
+        List<CategoryDO> rows = categoryMapper.selectByCategoryTypeCode(AlarmFieldCodes.DIRECTORY);
+        if (rows != null) {
+            for (CategoryDO row : rows) {
+                if (row != null && AlarmTypeCatalog.ANALYSIS.equals(row.getCode()) && row.getId() != null) {
+                    return row.getId();
+                }
+            }
         }
-        attachToEquipment(equipmentId, anomalyId);
+        throw new ServiceException(500,
+                "告警目录没有分类「" + AlarmTypeCatalog.ANALYSIS + "」（" + AlarmTypeCatalog.ANALYSIS_NAME + "），请先执行迁移或开通告警业务");
+    }
+
+    /** 给单测用：确认写入路径认准的分类编码。 */
+    static String analysisCategoryCode() {
+        return AlarmTypeCatalog.ANALYSIS;
     }
 
     static String requireCapabilityName(Map<String, Object> payload) {

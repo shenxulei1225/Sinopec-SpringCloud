@@ -11,7 +11,8 @@ import java.util.Map;
 /**
  * 按字段说明核一份已解析的采集样本。
  * <p>负责：必填、类型、路径结构。字段说明里的键名和报文里的键名只差大小写时，仍算这一格。
- * <p>不负责：读说明书、判检查项、补缺字段。
+ * 一格标了条件必填时，只在同一份报文里对照路径的值对上之后才算必填。
+ * <p>不负责：读说明书、判检查项、补缺字段、按操作码另写一条必填规则。
  * <p>禁止：报文多出来的键当不合格；缺说明假装合格；往报文里再写一个大小写不同的键。
  */
 public final class FieldDescriptionQualifier {
@@ -48,19 +49,78 @@ public final class FieldDescriptionQualifier {
         if (arrayPresentButEmpty(fields, row.path())) {
             return null;
         }
+        boolean required = effectivelyRequired(fields, row);
         List<Object> values = valuesAtPath(fields, row.path());
         if (values.isEmpty()) {
-            return row.required() ? "缺必填" : null;
+            return required ? "缺必填" : null;
         }
         for (Object value : values) {
             if (isMissingValue(value, row.type())) {
-                return row.required() ? "缺必填" : null;
+                return required ? "缺必填" : null;
             }
             if (!typeMatches(value, row.type())) {
                 return "类型不对，应为" + row.type();
             }
         }
         return null;
+    }
+
+    /**
+     * 这一格在当前这份报文上是否必填。
+     * 说明书标了必填，就是必填。没标必填、但条件对上了，也是必填。条件没对上，空着不算缺。
+     */
+    public static boolean effectivelyRequired(Map<String, Object> fields, FieldDescriptionRow row) {
+        if (row == null) {
+            return false;
+        }
+        if (row.required()) {
+            return true;
+        }
+        FieldDescriptionRow.RequiredWhen when = row.requiredWhen();
+        if (when == null) {
+            return false;
+        }
+        for (Object value : valuesAtPath(fields, when.path())) {
+            if (sameValue(value, when.expected())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 只核条件必填。条件没对上的空着不算错。
+     * 下发用它拦住缺的格。平时就必填的格仍由合格核对处理，不在这里把别的指令的空占位一并拒绝。
+     */
+    public static List<String> conditionalRequiredErrors(
+            Map<String, Object> fields, List<FieldDescriptionRow> rows) {
+        List<String> errors = new ArrayList<>();
+        if (rows == null) {
+            return errors;
+        }
+        for (FieldDescriptionRow row : rows) {
+            if (row.requiredWhen() == null || !effectivelyRequired(fields, row)) {
+                continue;
+            }
+            if (describeIssue(fields, row) != null) {
+                errors.add("缺必填：" + row.label() + "（" + row.path() + "）");
+            }
+        }
+        return errors;
+    }
+
+    static boolean sameValue(Object actual, Object expected) {
+        if (expected instanceof Boolean flag) {
+            return actual instanceof Boolean actualFlag && actualFlag.booleanValue() == flag.booleanValue();
+        }
+        if (expected instanceof Number expectedNumber && actual instanceof Number actualNumber) {
+            return isIntegral(expected) && isIntegral(actual)
+                    && expectedNumber.longValue() == actualNumber.longValue();
+        }
+        if (expected instanceof String expectedText && actual instanceof CharSequence actualText) {
+            return expectedText.equals(actualText.toString());
+        }
+        return false;
     }
 
     static List<String> collectErrors(Map<String, Object> fields, List<FieldDescriptionRow> rows) {
@@ -71,14 +131,14 @@ public final class FieldDescriptionQualifier {
             }
             List<Object> values = valuesAtPath(fields, row.path());
             if (values.isEmpty()) {
-                if (row.required()) {
+                if (effectivelyRequired(fields, row)) {
                     errors.add("缺必填：" + row.label() + "（" + row.path() + "）");
                 }
                 continue;
             }
             for (Object value : values) {
                 if (isMissingValue(value, row.type())) {
-                    if (row.required()) {
+                    if (effectivelyRequired(fields, row)) {
                         errors.add("缺必填：" + row.label() + "（" + row.path() + "）");
                     }
                     continue;

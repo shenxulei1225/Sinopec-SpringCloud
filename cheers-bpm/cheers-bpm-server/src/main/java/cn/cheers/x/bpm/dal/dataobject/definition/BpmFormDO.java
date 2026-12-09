@@ -36,6 +36,11 @@ public class BpmFormDO extends BaseDO {
      * 表单名
      */
     private String name;
+
+    /**
+     * 自定义表单左侧的分组。应急、作业票各一组。空着时名单里不好找。
+     */
+    private String formGroup;
     /**
      * 状态
      */

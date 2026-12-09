@@ -6,6 +6,7 @@ import cn.cheers.x.device.protocolgateway.api.GroundStationLiveStatusApi;
 import cn.cheers.x.intelligentanalysis.api.IntelligentAnalysisApi;
 import cn.cheers.x.module.dynamicbusiness.api.entity.EntityRpcApi;
 import cn.cheers.x.module.dynamicbusiness.api.execution.TaskExecutionSessionApi;
+import cn.cheers.x.module.dynamicbusiness.api.operation.BusinessOperationRpcApi;
 import cn.cheers.x.module.dynamicbusiness.api.strategy.StrategyRuntimeApi;
 import cn.cheers.x.module.platform.orchestration.api.ScheduleRunApi;
 import cn.cheers.x.module.platform.runtime.api.ProcessTimelineApi;
@@ -29,6 +30,7 @@ import org.springframework.context.annotation.Configuration;
                 AdminUserApi.class,
                 FileApi.class,
                 EntityRpcApi.class,
+                BusinessOperationRpcApi.class,
                 IntelligentAnalysisApi.class,
                 TaskExecutionSessionApi.class,
                 StrategyRuntimeApi.class,

@@ -11,7 +11,7 @@ import cn.cheers.x.alarm.convert.LinkageRuleConvert;
 import cn.cheers.x.alarm.dal.dataobject.AlarmDO;
 import cn.cheers.x.alarm.dal.dataobject.LinkageExecutionDO;
 import cn.cheers.x.alarm.dal.dataobject.LinkageRuleDO;
-import cn.cheers.x.alarm.dal.mysql.AlarmMapper;
+import cn.cheers.x.alarm.service.alarm.AlarmCatalogReader;
 import cn.cheers.x.alarm.dal.mysql.LinkageExecutionMapper;
 import cn.cheers.x.alarm.dal.mysql.LinkageRuleMapper;
 import cn.cheers.x.alarm.enums.LinkageActionTypeEnum;
@@ -79,8 +79,9 @@ public class LinkageServiceImpl implements LinkageService {
     @Resource
     private LinkageExecutionMapper linkageExecutionMapper;
 
+    /** 联动拿到的告警编号是告警目录记录的编号。按编号读目录，不读告警服务的旧告警表。 */
     @Resource
-    private AlarmMapper alarmMapper;
+    private AlarmCatalogReader alarmCatalogReader;
 
     @Resource
     private AlarmAuditService alarmAuditService;
@@ -264,7 +265,7 @@ public class LinkageServiceImpl implements LinkageService {
     @Transactional(rollbackFor = Exception.class)
     public List<LinkageExecutionDO> executeLinkageRule(Long alarmId, Long linkageRuleId) {
         // 1. 校验告警存在
-        AlarmDO alarm = alarmMapper.selectById(alarmId);
+        AlarmDO alarm = alarmCatalogReader.read(alarmId);
         if (alarm == null) {
             throw exception(ALARM_NOT_EXISTS);
         }
@@ -280,7 +281,7 @@ public class LinkageServiceImpl implements LinkageService {
     @Transactional(rollbackFor = Exception.class)
     public LinkageExecutionDO manualExecuteLinkage(Long alarmId, String actionType, String actionConfig) {
         // 1. 校验告警存在
-        AlarmDO alarm = alarmMapper.selectById(alarmId);
+        AlarmDO alarm = alarmCatalogReader.read(alarmId);
         if (alarm == null) {
             throw exception(ALARM_NOT_EXISTS);
         }
@@ -339,7 +340,7 @@ public class LinkageServiceImpl implements LinkageService {
         }
         
         // 3. 获取告警信息
-        AlarmDO alarm = alarmMapper.selectById(execution.getAlarmId());
+        AlarmDO alarm = alarmCatalogReader.read(execution.getAlarmId());
         
         // 4. 获取执行器
         LinkageActionExecutor executor = getExecutor(execution.getActionType());
@@ -620,7 +621,7 @@ public class LinkageServiceImpl implements LinkageService {
         // 获取告警信息用于审计日志
         AlarmDO alarm = context.getAlarm();
         if (alarm == null && execution.getAlarmId() != null) {
-            alarm = alarmMapper.selectById(execution.getAlarmId());
+            alarm = alarmCatalogReader.read(execution.getAlarmId());
         }
         
         while (retryCount <= MAX_RETRY_COUNT) {

@@ -112,6 +112,24 @@ class EntityRpcProtocolInstructionCatalogTest {
         assertEquals("找不到该协议版本的字段说明", catalog.findMainPacket(200501, "uav-ws").error());
     }
 
+    @Test
+    void requiredWhen_isReadFromTheFieldRow() {
+        java.util.LinkedHashMap<String, Object> frequency = new java.util.LinkedHashMap<>();
+        frequency.put("path", "frequency");
+        frequency.put("type", "integer");
+        frequency.put("label", "上报频率（秒）");
+        frequency.put("required", false);
+        frequency.put("requiredWhen", Map.of("path", "enable", "equals", true));
+        EntityRpcProtocolInstructionCatalog catalog = catalogWith(
+                entity(500102, List.of("uav-ws"), List.of(frequency)));
+        CatalogLookup lookup = catalog.findVolume(500102, "uav-ws", ProtocolInstructionCatalog.VOLUME_OUTBOUND);
+        assertTrue(lookup.ok());
+        FieldDescriptionRow row = lookup.rows().get(0);
+        assertEquals(false, row.required());
+        assertEquals("enable", row.requiredWhen().path());
+        assertEquals(Boolean.TRUE, row.requiredWhen().expected());
+    }
+
     private static EntityRpcProtocolInstructionCatalog catalogWith(EntityRespDTO... entities) {
         EntityRpcApi api = mock(EntityRpcApi.class);
         when(api.listEntities(eq("data_protocol"), isNull()))

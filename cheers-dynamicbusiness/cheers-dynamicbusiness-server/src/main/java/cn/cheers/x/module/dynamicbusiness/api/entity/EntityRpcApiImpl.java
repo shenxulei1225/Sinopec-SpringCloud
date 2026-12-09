@@ -1,5 +1,8 @@
 package cn.cheers.x.module.dynamicbusiness.api.entity;
 
+import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityCategoryMembershipDTO;
+import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityFieldPageReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityModelDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityPageReqDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityWriteReqDTO;
@@ -52,6 +55,21 @@ public class EntityRpcApiImpl implements EntityRpcApi {
     @Override
     public CommonResult<PageResult<EntityRespDTO>> pageEntities(EntityPageReqDTO req) {
         return success(entityRpcFacadeService.page(req));
+    }
+
+    @Override
+    public CommonResult<PageResult<EntityRespDTO>> pageEntitiesByFields(EntityFieldPageReqDTO req) {
+        return success(entityRpcFacadeService.pageByFields(req));
+    }
+
+    @Override
+    public CommonResult<List<EntityModelDTO>> listModels(String entityTypeCode) {
+        return success(entityRpcFacadeService.listModels(entityTypeCode));
+    }
+
+    @Override
+    public CommonResult<EntityCategoryMembershipDTO> getEntityCategoryMembership(String entityTypeCode) {
+        return success(entityRpcFacadeService.getEntityCategoryMembership(entityTypeCode));
     }
 
     @Override

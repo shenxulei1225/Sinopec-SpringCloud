@@ -127,26 +127,21 @@ public class AlarmTestConfiguration {
     public AlarmQueryCacheService alarmQueryCacheService() {
         AlarmQueryCacheService service = mock(AlarmQueryCacheService.class);
         // 默认返回 null，表示缓存未命中
-        when(service.getAlarmDetailCache(any())).thenReturn(null);
         when(service.getEnabledAlarmRulesCache()).thenReturn(null);
         when(service.getEnabledLinkageRulesCache()).thenReturn(null);
-        when(service.getRealTimeAlarmsCache()).thenReturn(null);
         return service;
     }
 
     /**
      * 提供 AlarmCacheService 的 Mock Bean
      * 
-     * <p>用于告警统计和类型缓存服务</p>
+     * <p>用于告警类型缓存服务</p>
      */
     @Bean
     @Primary
     public AlarmCacheService alarmCacheService() {
         AlarmCacheService service = mock(AlarmCacheService.class);
         // 默认返回 null，表示缓存未命中
-        when(service.getRealTimeStatisticsCache()).thenReturn(null);
-        when(service.getTodayStatisticsCache()).thenReturn(null);
-        when(service.getLevelCountCache()).thenReturn(null);
         when(service.getAlarmTypeTreeCache()).thenReturn(null);
         when(service.getAlarmTypePathCache(any())).thenReturn(null);
         when(service.getAlarmTypeEntityCache(any())).thenReturn(null);

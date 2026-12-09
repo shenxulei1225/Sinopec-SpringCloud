@@ -164,9 +164,12 @@ public class FileUploadSecurityService {
     private static FileDetectionResult parseMagikaJson(String json, String fallbackMime) throws Exception {
         JsonNode root = OBJECT_MAPPER.readTree(json);
         JsonNode entry = root.isArray() ? root.path(0) : root;
-        // Magika 0.x：顶层 output.label；1.x：result.value.output.label
+        // Magika 0.x：顶层 output.label。
+        // 1.0 命令行：prediction.output.label。更早的 1.x 实验输出是 result.value.output.label。
         JsonNode output = firstPresent(
                 entry.path("output"),
+                entry.path("prediction").path("output"),
+                entry.path("prediction").path("dl"),
                 entry.path("result").path("value").path("output"),
                 entry.path("result").path("value").path("dl"));
         String label = text(output, "label");

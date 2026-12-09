@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>发布与保存分离：</p>
  * <ul>
  *   <li>保存：允许草稿内容反复编辑；</li>
- *   <li>发布：必须显式指定版本号，再把该版本设为 PUBLISHED。</li>
+ *   <li>发布：必须显式指定版本号。发布状态由业务操作写入。</li>
  * </ul>
  */
 @Service

@@ -7,6 +7,8 @@ import cn.cheers.x.inspection.task.model.task.InspectionContent;
 import cn.cheers.x.module.dynamicbusiness.api.entity.EntityRpcApi;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityWriteReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.operation.BusinessOperationRpcApi;
+import cn.cheers.x.module.dynamicbusiness.api.operation.dto.BusinessOperationExecuteReqDTO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,20 +26,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PatrolTaskEntityStoreTest {
 
     private EntityRpcApi entityRpcApi;
+    private BusinessOperationRpcApi businessOperationRpcApi;
     private ObjectMapper objectMapper;
     private PatrolTaskEntityStore store;
 
     @BeforeEach
     void setUp() {
         entityRpcApi = mock(EntityRpcApi.class);
+        businessOperationRpcApi = mock(BusinessOperationRpcApi.class);
         objectMapper = new ObjectMapper();
-        store = new PatrolTaskEntityStore(entityRpcApi, objectMapper);
+        store = new PatrolTaskEntityStore(entityRpcApi, businessOperationRpcApi, objectMapper);
+        when(businessOperationRpcApi.executeInternal(any())).thenReturn(CommonResult.success(true));
     }
 
     @Test
@@ -53,6 +59,34 @@ class PatrolTaskEntityStoreTest {
         assertFacilityRefWritten(captor.getValue().getFields());
         assertUnlockedWritten(captor.getValue().getFields(), null);
         assertAnchorsWritten(captor.getValue().getFields(), "pad-a", "pad-b");
+        assertFalse(captor.getValue().getFields().containsKey(PatrolTaskEntityStore.FIELD_MANAGE_STATUS));
+        verify(businessOperationRpcApi, never()).executeInternal(any());
+    }
+
+    @Test
+    void writeOrchestrationCommittedState_callsPublishGenerate() {
+        EntityRespDTO existing = new EntityRespDTO();
+        existing.setId(88L);
+        existing.setCustomFields(Map.of(
+                PatrolTaskEntityStore.FIELD_DRAFT,
+                Map.of("patrolExecutionMode", "UAV")
+        ));
+        when(entityRpcApi.getEntity(88L, PatrolTaskEntityStore.TASK_TYPE))
+                .thenReturn(CommonResult.success(existing));
+        when(entityRpcApi.updateEntityFields(any())).thenReturn(CommonResult.success(true));
+
+        store.writeOrchestrationCommittedState(88L, "job-1", Boolean.TRUE);
+
+        ArgumentCaptor<EntityWriteReqDTO> writeCaptor = ArgumentCaptor.forClass(EntityWriteReqDTO.class);
+        verify(entityRpcApi).updateEntityFields(writeCaptor.capture());
+        assertFalse(writeCaptor.getValue().getFields().containsKey(PatrolTaskEntityStore.FIELD_MANAGE_STATUS));
+
+        ArgumentCaptor<BusinessOperationExecuteReqDTO> opCaptor =
+                ArgumentCaptor.forClass(BusinessOperationExecuteReqDTO.class);
+        verify(businessOperationRpcApi).executeInternal(opCaptor.capture());
+        assertEquals(PatrolTaskEntityStore.TASK_TYPE, opCaptor.getValue().getEntityTypeCode());
+        assertEquals(88L, opCaptor.getValue().getEntityId());
+        assertEquals(PatrolTaskEntityStore.OP_PUBLISH_GENERATE, opCaptor.getValue().getOperationCode());
     }
 
     @Test
@@ -112,6 +146,25 @@ class PatrolTaskEntityStoreTest {
         assertEquals("pad-b", draft.endStopId());
     }
 
+    @Test
+    void require_readsOwningFacilityFromBaseField() {
+        EntityRespDTO entity = new EntityRespDTO();
+        entity.setId(88L);
+        entity.setBaseFields(Map.of(
+                PatrolTaskEntityStore.FIELD_OWNING_FACILITY,
+                Map.of("entityTypeCode", PatrolTaskEntityStore.FACILITY_TYPE, "id", 9L)
+        ));
+        entity.setCustomFields(Map.of(
+                PatrolTaskEntityStore.FIELD_DRAFT,
+                "{\"patrolExecutionMode\":\"UAV\"}"
+        ));
+        when(entityRpcApi.getEntity(eq(88L), eq(PatrolTaskEntityStore.TASK_TYPE)))
+                .thenReturn(CommonResult.success(entity));
+
+        PatrolTaskDraft draft = store.require(88L);
+        assertEquals(9L, draft.facilityId());
+    }
+
     private static InspectionTaskCreateReqVO createReq(InspectionContent content) {
         InspectionTaskCreateReqVO req = new InspectionTaskCreateReqVO();
         req.setTaskName("日常储罐巡检");
@@ -144,7 +197,12 @@ class PatrolTaskEntityStoreTest {
 
     @SuppressWarnings("unchecked")
     private static void assertFacilityRefWritten(Map<String, Object> fields) {
-        Object raw = fields.get(PatrolTaskEntityStore.FIELD_FACILITY);
+        assertFacilityRef(fields.get(PatrolTaskEntityStore.FIELD_FACILITY));
+        assertFacilityRef(fields.get(PatrolTaskEntityStore.FIELD_OWNING_FACILITY));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertFacilityRef(Object raw) {
         assertInstanceOf(Map.class, raw);
         Map<String, Object> ref = (Map<String, Object>) raw;
         assertEquals(PatrolTaskEntityStore.FACILITY_TYPE, ref.get("entityTypeCode"));

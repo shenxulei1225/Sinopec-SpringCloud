@@ -8,7 +8,7 @@ import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityRespV
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityUpdateReqVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.useraccount.vo.UserAccountCreateReqVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.useraccount.vo.UserAccountProfileUpdateReqVO;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.category.CategoryUserRelationService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityService;
 import cn.cheers.x.system.service.auth.LoginCredentialService;

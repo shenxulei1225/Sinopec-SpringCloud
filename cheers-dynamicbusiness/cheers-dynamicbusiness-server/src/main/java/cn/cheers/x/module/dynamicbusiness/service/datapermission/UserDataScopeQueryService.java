@@ -1,5 +1,6 @@
 package cn.cheers.x.module.dynamicbusiness.service.datapermission;
 
+import cn.cheers.x.framework.security.core.util.SecurityFrameworkUtils;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.datapermission.UserDataScopeDO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityDO;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.datapermission.UserDataScopeMapper;
@@ -55,6 +56,11 @@ public class UserDataScopeQueryService {
             return List.of();
         }
         return listByUser(personId);
+    }
+
+    /** 登录账号对应的人员目录编号。任职和数据范围都按这个编号存。 */
+    public Long personIdOfLogin() {
+        return personIdForLogin(SecurityFrameworkUtils.getLoginUserId());
     }
 
     private Long personIdForLogin(Long loginUserId) {

@@ -21,7 +21,7 @@ import cn.cheers.x.module.platform.runtime.api.RuntimeQueryApi;
 import cn.cheers.x.module.platform.runtime.api.RuntimeSlotWriteApi;
 import cn.cheers.x.module.platform.runtime.api.dto.RuntimePersistReqDTO;
 import cn.cheers.x.module.platform.scheduling.engine.SchedulingEngine;
-import cn.cheers.x.workorder.api.WorkOrderApi;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.WorkOrderCatalogWriteRpcApi;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -52,7 +52,7 @@ class OrchestrationRunnerTest {
     @Mock private PolicyResolveApi policyResolveApi;
     @Mock private ProcessCapabilityBindingApi processCapabilityBindingApi;
     @Mock private MappingProfileApi mappingProfileApi;
-    @Mock private WorkOrderApi workOrderApi;
+    @Mock private WorkOrderCatalogWriteRpcApi workOrderCatalogWriteRpcApi;
     @Mock private MaintenanceApi maintenanceApi;
 
     private OrchestrationRunner runner;
@@ -67,7 +67,7 @@ class OrchestrationRunnerTest {
         ReflectionTestUtils.setField(runner, "policyResolveApi", policyResolveApi);
         ReflectionTestUtils.setField(runner, "processCapabilityBindingApi", processCapabilityBindingApi);
         ReflectionTestUtils.setField(runner, "mappingProfileApi", mappingProfileApi);
-        ReflectionTestUtils.setField(runner, "workOrderApi", workOrderApi);
+        ReflectionTestUtils.setField(runner, "workOrderCatalogWriteRpcApi", workOrderCatalogWriteRpcApi);
         ReflectionTestUtils.setField(runner, "maintenanceApi", maintenanceApi);
         ReflectionTestUtils.setField(runner, "templateRegistry", new OrchestrationTemplateRegistry());
         ReflectionTestUtils.setField(runner, "phaseHandlerRegistry", new PhaseHandlerRegistry(List.of()));
@@ -92,7 +92,7 @@ class OrchestrationRunnerTest {
         assertEquals(1, response.getWorkItems().size());
         assertEquals("work-1", response.getWorkItems().get(0).getWorkId());
         verify(runtimePersistApi, never()).persist(any(RuntimePersistReqDTO.class));
-        verify(workOrderApi, never()).create(any());
+        verify(workOrderCatalogWriteRpcApi, never()).create(any());
     }
 
     @Test

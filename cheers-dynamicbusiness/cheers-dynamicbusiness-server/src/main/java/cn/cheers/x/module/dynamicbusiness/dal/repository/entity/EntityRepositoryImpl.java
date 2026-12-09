@@ -587,6 +587,15 @@ public class EntityRepositoryImpl implements EntityRepository {
         });
     }
 
+    @Override
+    public void physicalDelete(Long id, String entityTypeCode) {
+        String table = resolvePhysicalTableName(entityTypeCode);
+        if (!SAFE_PHYSICAL_COLUMN.matcher(table).matches()) {
+            throw new ServiceException(400, "非法实体物理表名: " + table);
+        }
+        jdbcTemplate.update("DELETE FROM " + table + " WHERE id = ?", id);
+    }
+
     /**
      * 按 ID 列表批量删除实体。
      */

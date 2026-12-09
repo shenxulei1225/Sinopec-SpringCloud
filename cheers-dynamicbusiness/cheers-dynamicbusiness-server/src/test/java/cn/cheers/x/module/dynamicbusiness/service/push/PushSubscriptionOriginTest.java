@@ -30,6 +30,12 @@ class PushSubscriptionOriginTest {
         assertEquals(
                 "场站实时监控",
                 PushSubscriptionOrigin.subscriberName(null, "access/door/close/18"));
+        assertEquals(
+                "场站实时监控",
+                PushSubscriptionOrigin.subscriberName("emergency-layer", "emergency/16/#"));
+        assertEquals(
+                "场站实时监控",
+                PushSubscriptionOrigin.subscriberName(null, "emergency/16/complete_step"));
     }
 
     @Test

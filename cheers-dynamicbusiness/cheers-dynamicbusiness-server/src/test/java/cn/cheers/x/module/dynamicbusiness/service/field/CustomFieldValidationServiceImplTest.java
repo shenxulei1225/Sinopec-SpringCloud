@@ -3,7 +3,7 @@ package cn.cheers.x.module.dynamicbusiness.service.field;
 import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.field.FieldDO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.model.ModelFieldAssignmentDO;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;

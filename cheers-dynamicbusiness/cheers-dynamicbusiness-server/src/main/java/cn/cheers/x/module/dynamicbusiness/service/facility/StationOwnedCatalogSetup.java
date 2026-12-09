@@ -2,7 +2,7 @@ package cn.cheers.x.module.dynamicbusiness.service.facility;
 
 import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.datapermission.ManagementMethodMapper;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.datapermission.CatalogManagementQueryService.ManagementChoice;
 import cn.cheers.x.module.dynamicbusiness.service.datapermission.CatalogOwnershipQueryService;
 import cn.cheers.x.module.dynamicbusiness.service.datapermission.CatalogOwnershipService;

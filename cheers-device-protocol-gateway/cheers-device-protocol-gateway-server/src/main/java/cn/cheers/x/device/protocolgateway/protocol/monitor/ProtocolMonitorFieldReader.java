@@ -24,6 +24,7 @@ import java.util.Map;
  * 按字段说明把报文里的值填上中文名，给监控页右边那一栏。
  * <p>名字只用说明书上的 label。设备没登记协议版本时，多份说明书不一致就写原因，不挑一份。
  * 说明书上的键名和报文里的键名只差大小写时，仍填到这一行。不改窗口原文。
+ * 必填列按这一份报文计算。平时选填、条件对上之后，这一行显示必填。
  * <p>说明书里的每一行都留下，对象和列表只占一层，值写在它下面的字段上。
  * <p>列表里的每一条指令单独成一步。这一步只带自己的序号、操作码和参数，不把后面各步的同一项拼进同一格。
  * <p>不负责：改窗口原文、改协议合格结论、把整段对象再铺成 JSON。
@@ -229,7 +230,7 @@ public class ProtocolMonitorFieldReader implements ProtocolMonitorFieldPresenter
                 String.join("、", texts),
                 FieldDescriptionQualifier.describeIssue(fields, row),
                 row.type(),
-                row.required()
+                FieldDescriptionQualifier.effectivelyRequired(fields, row)
         );
     }
 

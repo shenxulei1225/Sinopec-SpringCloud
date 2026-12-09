@@ -25,6 +25,8 @@ spring:
     default-schema: dynamicbusiness
     create-schemas: true
     repair-on-migrate: true
+    # 历史库已执行过高版本（如 V325+）时，允许校验/补跑中间版本，避免启动被 out-of-order 拦住。
+    out-of-order: true
     ignore-migration-patterns: "*:missing"
   autoconfigure:
     exclude:

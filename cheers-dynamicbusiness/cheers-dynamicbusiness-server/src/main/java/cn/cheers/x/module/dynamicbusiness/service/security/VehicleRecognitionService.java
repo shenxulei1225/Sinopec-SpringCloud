@@ -15,7 +15,7 @@ import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityUpdat
 import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmRecordWriter;
 import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmTypeCatalog;
 import cn.cheers.x.module.dynamicbusiness.dataprocess.VehiclePassDonePublisher;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;

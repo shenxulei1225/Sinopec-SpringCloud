@@ -166,6 +166,32 @@ class FieldDescriptionQualifierTest {
     }
 
     @Test
+    void requiredWhenEnableTrue_missingFrequency_isUnqualified() {
+        FieldDescriptionRow frequency = new FieldDescriptionRow(
+                "frequency", "integer", "上报频率（秒）", false, "",
+                new FieldDescriptionRow.RequiredWhen("enable", true));
+        CollectionSample sample = FieldDescriptionQualifier.qualify(
+                sample(Map.of("enable", true)),
+                CatalogLookup.found(List.of(frequency)));
+        assertEquals(ProtocolQualifyStatus.UNQUALIFIED, sample.protocolQualify());
+        assertTrue(sample.qualifyErrors().get(0).contains("上报频率"));
+        assertEquals("缺必填", FieldDescriptionQualifier.describeIssue(Map.of("enable", true), frequency));
+        assertTrue(FieldDescriptionQualifier.effectivelyRequired(Map.of("enable", true), frequency));
+    }
+
+    @Test
+    void requiredWhenEnableFalse_missingFrequency_isQualified() {
+        FieldDescriptionRow frequency = new FieldDescriptionRow(
+                "frequency", "integer", "上报频率（秒）", false, "",
+                new FieldDescriptionRow.RequiredWhen("enable", true));
+        CollectionSample sample = FieldDescriptionQualifier.qualify(
+                sample(Map.of("enable", false)),
+                CatalogLookup.found(List.of(frequency)));
+        assertEquals(ProtocolQualifyStatus.QUALIFIED, sample.protocolQualify());
+        assertEquals(null, FieldDescriptionQualifier.describeIssue(Map.of("enable", false), frequency));
+    }
+
+    @Test
     void missingCatalog_isUnqualified() {
         CollectionSample sample = FieldDescriptionQualifier.qualify(
                 sample(Map.of("opcode", 500202)),

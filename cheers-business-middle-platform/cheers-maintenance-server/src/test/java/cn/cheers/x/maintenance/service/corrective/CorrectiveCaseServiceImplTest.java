@@ -8,7 +8,8 @@ import cn.cheers.x.maintenance.controller.admin.vo.corrective.CorrectiveDispatch
 import cn.cheers.x.maintenance.dal.dataobject.CorrectiveCaseDO;
 import cn.cheers.x.maintenance.dal.mysql.CorrectiveCaseMapper;
 import cn.cheers.x.maintenance.framework.config.MaintenanceCorrectiveProperties;
-import cn.cheers.x.workorder.api.WorkOrderApi;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.WorkOrderCatalogWriteRpcApi;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.dto.WorkOrderCatalogCreateReqDTO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,7 +25,7 @@ import static org.mockito.Mockito.*;
 class CorrectiveCaseServiceImplTest {
 
     @Mock private CorrectiveCaseMapper correctiveCaseMapper;
-    @Mock private WorkOrderApi workOrderApi;
+    @Mock private WorkOrderCatalogWriteRpcApi workOrderCatalogWriteRpcApi;
     @Mock private MaintenanceApi maintenanceApi;
     @Mock private CorrectiveApprovalGateway approvalGateway;
     @Mock private MaintenanceCorrectiveProperties correctiveProperties;
@@ -56,8 +57,14 @@ class CorrectiveCaseServiceImplTest {
         when(correctiveCaseMapper.selectById(1L)).thenReturn(CorrectiveCaseDO.builder()
                 .id(1L).caseNo("CR-1").title("漏油").status(CorrectiveCaseServiceImpl.APPROVED)
                 .fieldStandardId(9L).assetId(10L).build());
-        when(workOrderApi.create(any())).thenReturn(CommonResult.success(55L));
-        assertEquals(55L, service.dispatch(1L, new CorrectiveDispatchReqVO()));
+        when(workOrderCatalogWriteRpcApi.create(any())).thenReturn(CommonResult.success(55L));
+        CorrectiveDispatchReqVO req = new CorrectiveDispatchReqVO();
+        req.setAssigneeTeamId(8L);
+        req.setFacilityId(9L);
+        assertEquals(55L, service.dispatch(1L, req));
+        verify(workOrderCatalogWriteRpcApi).create(argThat((WorkOrderCatalogCreateReqDTO dto) ->
+                "corrective".equals(dto.getScope()) && Long.valueOf(8L).equals(dto.getAssigneeTeamId())
+                        && Long.valueOf(9L).equals(dto.getFacilityId())));
         verify(correctiveCaseMapper).updateById(argThat((CorrectiveCaseDO u) ->
                 CorrectiveCaseServiceImpl.IN_WORK.equals(u.getStatus()) && Long.valueOf(55L).equals(u.getWorkOrderId())));
     }

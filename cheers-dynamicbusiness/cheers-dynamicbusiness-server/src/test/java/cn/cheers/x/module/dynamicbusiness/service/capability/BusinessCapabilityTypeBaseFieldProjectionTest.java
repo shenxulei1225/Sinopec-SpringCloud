@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -57,6 +59,30 @@ class BusinessCapabilityTypeBaseFieldProjectionTest {
     void fieldsNotArrayIsStale() {
         assertTrue(BusinessCapabilityServiceImpl.isTypeBaseFieldProjectionStale(
                 Set.of("command_direction"), mapper.createObjectNode()));
+    }
+
+    @Test
+    void gradeLeftBaseFieldButProjectionStillSaysTextBaseFieldIsStale() {
+        ObjectNode projected = mapper.createObjectNode();
+        projected.put("fieldKey", "uq_grade_design");
+        projected.put("baseField", true);
+        projected.put("fieldType", "text");
+        Map<String, Object> expected = new LinkedHashMap<>();
+        expected.put("baseField", false);
+        expected.put("fieldType", "ENUM");
+        assertTrue(BusinessCapabilityServiceImpl.isProjectedFieldMarkStale(projected, expected));
+    }
+
+    @Test
+    void sameBaseFlagAndTypeIgnoringCaseIsFresh() {
+        ObjectNode projected = mapper.createObjectNode();
+        projected.put("fieldKey", "certificate_no");
+        projected.put("baseField", true);
+        projected.put("fieldType", "text");
+        Map<String, Object> expected = new LinkedHashMap<>();
+        expected.put("baseField", true);
+        expected.put("fieldType", "TEXT");
+        assertFalse(BusinessCapabilityServiceImpl.isProjectedFieldMarkStale(projected, expected));
     }
 
     private ObjectNode field(String fieldKey, boolean baseField) {

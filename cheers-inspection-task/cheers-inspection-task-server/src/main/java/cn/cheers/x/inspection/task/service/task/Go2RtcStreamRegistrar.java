@@ -55,6 +55,18 @@ public class Go2RtcStreamRegistrar {
     }
 
     /**
+     * 点生成任务或更新任务之前先看流媒体开没开。
+     * 没开就停在这里。任务、占窗、待执行都先不动。
+     * 页面弹出「流媒体网关连不上，不能登记收流名字」。
+     */
+    public void requireOnline() {
+        if (gatewayApiBaseUrl.isBlank()) {
+            throw ServiceExceptionUtil.invalidParamException("未配置流媒体网关地址，不能登记收流名字");
+        }
+        get("/api/streams");
+    }
+
+    /**
      * 首页还没有这些名字时，一次写入配置并让 go2rtc 重新载入。
      * 载入后名单里必须能看到每一个名字。已经都在名单里则不再载入。
      */

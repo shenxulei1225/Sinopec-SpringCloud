@@ -94,4 +94,10 @@ public interface NotifyMessageService {
      */
     int updateAllNotifyMessageRead(Long userId, Integer userType);
 
+    /**
+     * 这些人里，谁已经收到指定模板、并且模板参数里的接入号对上这场会议。
+     * 有人读过就是已读。只发出还没读就是未读。没有这条信的人不在结果里。
+     */
+    List<NotifyMessageDO> listDelivery(String templateCode, Collection<Long> userIds, String accessNumber);
+
 }

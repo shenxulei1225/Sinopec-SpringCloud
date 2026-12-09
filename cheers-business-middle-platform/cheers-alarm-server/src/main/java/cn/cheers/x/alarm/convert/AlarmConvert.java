@@ -1,6 +1,5 @@
 package cn.cheers.x.alarm.convert;
 
-import cn.cheers.x.framework.common.pojo.PageResult;
 import cn.cheers.x.alarm.controller.admin.vo.alarm.*;
 import cn.cheers.x.alarm.dal.dataobject.AlarmAttachmentDO;
 import cn.cheers.x.alarm.dal.dataobject.AlarmDO;
@@ -82,39 +81,7 @@ public interface AlarmConvert {
      */
     List<AlarmRespVO> convertList(List<AlarmDO> list);
 
-    /**
-     * DO 分页结果转换为响应 VO 分页结果
-     * 
-     * @param page 告警 DO 分页结果
-     * @return 告警响应 VO 分页结果
-     */
-    PageResult<AlarmRespVO> convertPage(PageResult<AlarmDO> page);
-
-    /**
-     * DO 转换为详情响应 VO
-     * 
-     * @param bean 告警 DO
-     * @return 告警详情响应 VO
-     */
-    AlarmDetailRespVO convertDetail(AlarmDO bean);
-
     // ========== 附件相关转换 ==========
-
-    /**
-     * 附件 DO 转换为响应 VO
-     * 
-     * @param bean 附件 DO
-     * @return 附件响应 VO
-     */
-    AlarmDetailRespVO.AlarmAttachmentVO convertAttachment(AlarmAttachmentDO bean);
-
-    /**
-     * 附件 DO 列表转换为响应 VO 列表
-     * 
-     * @param list 附件 DO 列表
-     * @return 附件响应 VO 列表
-     */
-    List<AlarmDetailRespVO.AlarmAttachmentVO> convertAttachmentList(List<AlarmAttachmentDO> list);
 
     /**
      * 附件请求 VO 转换为 DO
@@ -152,21 +119,5 @@ public interface AlarmConvert {
      * @return 联动执行响应 VO 列表
      */
     List<LinkageExecutionRespVO> convertLinkageExecutionList(List<LinkageExecutionDO> list);
-
-    /**
-     * 联动执行 DO 转换为简要信息 VO（用于告警详情）
-     * 
-     * @param bean 联动执行 DO
-     * @return 联动执行简要信息 VO
-     */
-    AlarmDetailRespVO.LinkageExecutionSimpleVO convertLinkageExecutionSimple(LinkageExecutionDO bean);
-
-    /**
-     * 联动执行 DO 列表转换为简要信息 VO 列表（用于告警详情）
-     * 
-     * @param list 联动执行 DO 列表
-     * @return 联动执行简要信息 VO 列表
-     */
-    List<AlarmDetailRespVO.LinkageExecutionSimpleVO> convertLinkageExecutionSimpleList(List<LinkageExecutionDO> list);
 
 }

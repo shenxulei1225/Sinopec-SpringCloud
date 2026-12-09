@@ -34,8 +34,15 @@ FAILURE_ACK_CODE = 500
 FAILURE_ACK_MSG = "设备离线"
 
 
-def field(path: str, typ: str, label: str, required: bool = True, description: str | None = None) -> dict:
-    return {
+def field(
+    path: str,
+    typ: str,
+    label: str,
+    required: bool = True,
+    description: str | None = None,
+    required_when: dict | None = None,
+) -> dict:
+    row = {
         "code": path.split(".")[-1].replace("[]", ""),
         "path": path,
         "type": typ,
@@ -43,6 +50,9 @@ def field(path: str, typ: str, label: str, required: bool = True, description: s
         "required": required,
         "description": description,
     }
+    if required_when:
+        row["requiredWhen"] = required_when
+    return row
 
 
 def blank_value(typ: str):
@@ -349,7 +359,8 @@ def status_data_fields(parent: str, robot: bool) -> list[dict]:
         field(f"{parent}.deviceId", "string", "设备逻辑标识"),
         field(f"{parent}.time", "integer", "状态时间（秒）"),
         field(f"{parent}.status", "integer", "设备状态码"),
-        field(f"{parent}.fault", "integer", "设备故障码", required=robot),
+        # 协议：故障码只在出现故障时才有。没有故障时报文不带这一格，不能标成必填。
+        field(f"{parent}.fault", "integer", "设备故障码", required=False),
         field(f"{parent}.electricity", "string", "设备电量或电压"),
         field(f"{parent}.lat", "string", "纬度"),
         field(f"{parent}.lng", "string", "经度"),
@@ -357,7 +368,7 @@ def status_data_fields(parent: str, robot: bool) -> list[dict]:
     ]
     if robot:
         rows[4:4] = [
-            field(f"{parent}.faultReasion", "string", "故障原因"),
+            field(f"{parent}.faultReasion", "string", "故障原因", required=False),
             field(f"{parent}.dataLink", "integer", "数据链路（0断开 1连接）"),
         ]
     else:
@@ -370,14 +381,12 @@ def status_data_sample(robot: bool) -> dict:
         "deviceId": DEVICE,
         "time": 1624511261,
         "status": 400101,
-        "fault": 100000,
         "electricity": "82.9",
         "lat": "31.0383416830",
         "lng": "121.2668456836",
         "height": "17.874",
     }
     if robot:
-        data["faultReasion"] = "no error"
         data["dataLink"] = 1
     else:
         data["distance"] = 12
@@ -521,8 +530,22 @@ def build_catalog() -> dict[str, dict]:
                 field("opcode", "integer", "指令编码"),
                 field("msgId", "string", "消息编号"),
                 field("enable", "boolean", "是否启动上报"),
-                field("frequency", "integer", "上报频率（秒）", description="enable=true 时必填"),
-                field("total", "integer", "上报总次数（-1不限制）", description="enable=true 时必填"),
+                field(
+                    "frequency",
+                    "integer",
+                    "上报频率（秒）",
+                    required=False,
+                    description="enable 为 true 时必填",
+                    required_when={"path": "enable", "equals": True},
+                ),
+                field(
+                    "total",
+                    "integer",
+                    "上报总次数（-1不限制）",
+                    required=False,
+                    description="enable 为 true 时必填",
+                    required_when={"path": "enable", "equals": True},
+                ),
             ],
             {"msgId": "1618987228145", "opcode": 500102, "deviceId": DEVICE, "enable": True, "frequency": 10, "total": 100},
         ),
@@ -532,38 +555,52 @@ def build_catalog() -> dict[str, dict]:
                 field("opcode", "integer", "指令编码"),
                 field("msgId", "string", "消息编号"),
                 field("deviceId", "string", "设备逻辑标识"),
-                field("result", "object", "定时上报状态包"),
-                field("result.operatePoint", "object", "操作点"),
-                *operate_point_fields("result.operatePoint"),
+                field("result", "object", "定时上报结果包", description="外层 result 是一条结果包。里面的 opcode 是 200501。"),
+                field("result.opcode", "integer", "内层动作码", description="定时状态这一步是 200501。"),
+                field("result.sequence", "integer", "该步序号"),
                 field("result.deviceId", "string", "设备逻辑标识"),
-                field("result.sequence", "integer", "第几次上报"),
-                field("result.time", "integer", "状态时间（秒）"),
-                field("result.status", "integer", "设备状态码"),
-                field("result.fault", "integer", "设备故障码"),
-                field("result.faultReason", "string", "故障原因"),
-                field("result.dataLink", "integer", "数据链路（0断开 1连接）"),
-                field("result.electricity", "string", "剩余电量"),
-                field("result.lat", "string", "纬度"),
-                field("result.lng", "string", "经度"),
-                field("result.height", "string", "GPS海拔高度"),
+                field("result.reportPoint", "object", "上报点"),
+                *report_point_fields("result.reportPoint"),
+                field("result.result", "object", "定时状态正文"),
+                field("result.result.operatePoint", "object", "操作点"),
+                *operate_point_fields("result.result.operatePoint"),
+                field("result.result.deviceId", "string", "设备逻辑标识"),
+                field("result.result.sequence", "integer", "第几次上报"),
+                field("result.result.time", "integer", "状态时间（秒）"),
+                field("result.result.status", "integer", "设备状态码"),
+                field("result.result.fault", "integer", "设备故障码", required=False),
+                field("result.result.faultReason", "string", "故障原因", required=False),
+                field("result.result.dataLink", "integer", "数据链路（0断开 1连接）", required=False),
+                field("result.result.distance", "string", "行驶距离（米）", required=False),
+                field("result.result.electricity", "string", "剩余电量"),
+                field("result.result.lat", "string", "纬度"),
+                field("result.result.lng", "string", "经度"),
+                field("result.result.height", "string", "GPS海拔高度"),
             ],
             {
                 "opcode": 500103,
                 "msgId": MSG,
                 "deviceId": DEVICE,
                 "result": {
-                    "operatePoint": operate_point_sample(),
-                    "deviceId": DEVICE,
+                    "opcode": 200501,
                     "sequence": 1,
-                    "time": 1624511261,
-                    "status": 400102,
-                    "fault": 100000,
-                    "faultReason": "no error",
-                    "dataLink": 1,
-                    "electricity": "80",
-                    "lat": "31.0",
-                    "lng": "121.2",
-                    "height": "17.874",
+                    "deviceId": DEVICE,
+                    "reportPoint": report_point_sample(),
+                    "result": {
+                        "operatePoint": operate_point_sample(),
+                        "deviceId": DEVICE,
+                        "sequence": 1,
+                        "time": 1624511261,
+                        "status": 400102,
+                        "fault": 100000,
+                        "faultReason": "no error",
+                        "dataLink": 1,
+                        "distance": "12",
+                        "electricity": "80",
+                        "lat": "31.0",
+                        "lng": "121.2",
+                        "height": "17.874",
+                    },
                 },
             },
         ),
@@ -1196,6 +1233,8 @@ def build_catalog() -> dict[str, dict]:
         {"opcode": 500402, "msgId": MSG, "deviceId": DEVICE},
         include_data=False,
     )
+    timed = catalog["proto-gs-500103-report-push"]["command_json"]["outbound"]["result"]
+    timed["opcode"] = 200501
     return catalog
 
 

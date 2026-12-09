@@ -25,6 +25,7 @@ import static cn.cheers.x.framework.common.pojo.CommonResult.success;
 /**
  * 地图服务连接（按客户）。GIS 管理页读写，地图页只读。
  * 瓦片由浏览器拿这里的令牌直连地图服务器，后台不取瓦片。
+ * 百度、高德密钥只给服务端驾车路线用。没有保存权限的人，列表里看不到这两把密钥。
  */
 @Tag(name = "管理后台 - 地图服务连接")
 @RestController

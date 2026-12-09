@@ -66,6 +66,7 @@ class PatrolOpenRunMaterializeServiceTest {
         service = new PatrolOpenRunMaterializeService(
                 store, catalog, sessionApi, entityRpc, new ObjectMapper(), translateService, ingestAllocator,
                 streamRegistrar);
+        when(sessionApi.listPendingRecordIds(any())).thenReturn(CommonResult.success(List.of()));
         when(catalog.loadPatrolTaskStepTree(1L)).thenReturn(List.of(
                 new TaskStepNode(
                         "a1", 0, null, TaskStepNode.HANG_ACTION, "capture", 11L, "拍照", null,
@@ -143,10 +144,32 @@ class PatrolOpenRunMaterializeServiceTest {
 
         verify(sessionApi).deletePending(55L);
         verify(sessionApi, never()).deletePending(56L);
+        verify(sessionApi).listPendingRecordIds(1L);
         verify(store).dropPendingExecutionSlots(eq(1L), eq(List.of("old-pending")));
         verify(sessionApi).startBatch(any());
         verify(store, never()).dropPendingExecutionSlots(eq(1L), eq(List.of("old-started")));
         verify(streamRegistrar).replaceTaskReceiveSlots(1L, List.of("patrol-1-s1", "patrol-1-running"));
+    }
+
+    @Test
+    void materialize_updateDeletesPendingRowsWhenTheTaskForgotThem() {
+        when(store.pendingExecutionRecordIds(1L)).thenReturn(Map.of());
+        when(sessionApi.listPendingRecordIds(1L)).thenReturn(CommonResult.success(List.of(90L, 91L)));
+        when(sessionApi.deletePending(90L)).thenReturn(CommonResult.success(true));
+        when(sessionApi.deletePending(91L)).thenReturn(CommonResult.success(true));
+        when(store.pendingExecutionRecordId(1L, "s1")).thenReturn(null);
+        TaskExecutionStartBatchRespDTO started = new TaskExecutionStartBatchRespDTO();
+        TaskExecutionStartBatchRespDTO.RecordRef ref = new TaskExecutionStartBatchRespDTO.RecordRef();
+        ref.setPendingRef("s1");
+        ref.setExecutionRecordId(92L);
+        started.setRecords(List.of(ref));
+        when(sessionApi.startBatch(any())).thenReturn(CommonResult.success(started));
+
+        service.materializeAllSlots(sampleDraft(8L), List.of(slot("s1")));
+
+        verify(sessionApi).deletePending(90L);
+        verify(sessionApi).deletePending(91L);
+        verify(sessionApi).startBatch(any());
     }
 
     @Test
@@ -305,6 +328,12 @@ class PatrolOpenRunMaterializeServiceTest {
 
     @Test
     void materialize_streamRegisterFails_stopsWithoutCreatingRecord() {
+        when(store.pendingExecutionRecordIds(1L)).thenReturn(Map.of("s1", 55L));
+        when(sessionApi.listPendingRecordIds(1L)).thenReturn(CommonResult.success(List.of(55L)));
+        EntityRespDTO pending = new EntityRespDTO();
+        pending.setCustomFields(Map.of("execution_status", "pending"));
+        when(entityRpc.getEntity(eq(55L), any())).thenReturn(CommonResult.success(pending));
+        when(sessionApi.deletePending(55L)).thenReturn(CommonResult.success(true));
         doThrow(new IllegalStateException("流媒体没起来"))
                 .when(streamRegistrar).replaceTaskReceiveSlots(1L, List.of("patrol-1-s1"));
 
@@ -312,6 +341,7 @@ class PatrolOpenRunMaterializeServiceTest {
                 () -> service.materializeAllSlots(sampleDraft(8L), List.of(slot("s1"))));
 
         verify(sessionApi, never()).startBatch(any());
+        verify(sessionApi, never()).deletePending(any());
     }
 
     @Test

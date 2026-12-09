@@ -89,6 +89,12 @@ public interface EntityService {
     void updateIncludingModelChange(EntityUpdateReqVO reqVO);
 
     /**
+     * 业务操作的写入：BusinessOperationService 核对完状态、条件和效果之后调用，可以推进状态字段。
+     * 不走默认「修改」的条件和状态锁定。只给业务操作用，不暴露给控制器和远程接口。
+     */
+    void updateByOperation(EntityUpdateReqVO reqVO);
+
+    /**
      * 删除实体
      *
      * <p>执行验证、删除等业务逻辑。

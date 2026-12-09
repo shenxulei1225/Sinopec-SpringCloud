@@ -48,25 +48,6 @@ public class OrgTreeParentFieldEnsureService {
     @Lazy
     private BaseFieldLibrarySyncService baseFieldLibrarySyncService;
 
-    /** 当前租户：凡存在 ADVANCED 分类种类且种类编码=数据类型编码的，补组织上级字段。 */
-    @Transactional(rollbackFor = Exception.class)
-    public int ensureAllAdvancedEntityTypes() {
-        int n = 0;
-        List<CategoryTypeDO> types = categoryTypeMapper.selectList(new LambdaQueryWrapperX<CategoryTypeDO>());
-        for (CategoryTypeDO type : types) {
-            if (!isAdvancedType(type) || !StringUtils.hasText(type.getCategoryTypeCode())) {
-                continue;
-            }
-            if (ensureForEntityTypeCode(type.getCategoryTypeCode().trim())) {
-                n++;
-            }
-        }
-        if (n > 0) {
-            log.info("[OrgTreeParentFieldEnsure] ensureAllAdvancedEntityTypes attachedOrSynced={}", n);
-        }
-        return n;
-    }
-
     /**
      * 若该数据类型对应高级分类种类，则确保组织上级字段已挂接（幂等）。
      *

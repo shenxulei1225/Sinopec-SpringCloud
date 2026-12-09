@@ -22,7 +22,7 @@ import cn.cheers.x.module.dynamicbusiness.dal.repository.entity.PhysicalColumnFi
 import cn.cheers.x.module.dynamicbusiness.dal.repository.entity.KeywordSearchSpec;
 import cn.cheers.x.module.dynamicbusiness.dal.repository.entity.UncategorizedEntityQueryRepository;
 import cn.cheers.x.module.dynamicbusiness.framework.entitytype.EntityTypeScopeContext;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.core.EntityCoreService;
 import cn.cheers.x.module.dynamicbusiness.service.category.CategoryService;
 import cn.cheers.x.module.dynamicbusiness.service.field.CustomFieldValidationService;

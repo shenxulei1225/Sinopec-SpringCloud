@@ -309,4 +309,10 @@ public interface ErrorCodeConstants {
     ErrorCode SCOPE_ENTITY_IDS_EMPTY = new ErrorCode(1_002_050_002, "实体编号列表不能为空");
     ErrorCode SCOPE_ENTITY_NOT_IN_BASE = new ErrorCode(1_002_050_003, "实体不属于基础数据类型：{}");
 
+    // ========== 工单目录派工新建 1-002-051-000 ==========
+    ErrorCode WORK_ORDER_CATALOG_TEAM_REQUIRED = new ErrorCode(1_002_051_000, "请选择派单班组");
+    ErrorCode WORK_ORDER_CATALOG_FACILITY_REQUIRED = new ErrorCode(1_002_051_001, "请先选择场站");
+    ErrorCode WORK_ORDER_CATALOG_MODEL_UNKNOWN = new ErrorCode(1_002_051_002, "这个业务域还没有对应的工单型号");
+    ErrorCode WORK_ORDER_CATALOG_TITLE_REQUIRED = new ErrorCode(1_002_051_003, "请填写工单标题");
+
 }

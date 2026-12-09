@@ -27,4 +27,11 @@ public class EntityWriteReqDTO {
 
     @Schema(description = "业务字段，key 为字段编码")
     private Map<String, Object> fields;
+
+    /**
+     * 写进基础字段的值，key 为字段编码。只放这本目录的专用列，如所属场站、中心点。
+     * 身份键（类型、型号、名称、状态）不从这里传，由 entityTypeCode / modelCode / name 决定。
+     */
+    @Schema(description = "基础字段（专用列），key 为字段编码")
+    private Map<String, Object> baseFields;
 }

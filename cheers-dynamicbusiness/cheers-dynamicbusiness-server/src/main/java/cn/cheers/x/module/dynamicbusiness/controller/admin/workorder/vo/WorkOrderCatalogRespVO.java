@@ -2,6 +2,8 @@ package cn.cheers.x.module.dynamicbusiness.controller.admin.workorder.vo;
 
 import lombok.Data;
 
+import java.util.List;
+
 /**
  * 工单中心和执行页读到的一条工单目录实体。
  * scope 是型号上的业务域。status 是这条实体上的工单状态，不是启用开关。
@@ -54,4 +56,10 @@ public class WorkOrderCatalogRespVO {
 
     /** review 是复核工单。维修工单不填。 */
     private String alarmOrderKind;
+
+    /** 这张工单带上的作业步骤列表。没有则为空。 */
+    private String standardSnapshotJson;
+
+    /** 已经勾过的步骤。 */
+    private List<WorkOrderCatalogStepRespVO> steps;
 }

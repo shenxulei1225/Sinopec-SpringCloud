@@ -10,7 +10,9 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import static cn.cheers.x.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_DISPATCH_FACILITY_REQUIRED;
 import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_DISPATCH_STANDARD_REQUIRED;
+import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_DISPATCH_TEAM_REQUIRED;
 import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_RUN_WORK_OR_SOURCE_REQUIRED;
 
 @Service
@@ -24,7 +26,7 @@ public class ScheduleOrchestrationServiceImpl implements ScheduleOrchestrationSe
     @Override
     public ScheduleRunResponse runSchedule(ScheduleRunRequest request, Long facilityId) {
         validateBasic(request);
-        validateDispatchPreconditions(request);
+        validateDispatchPreconditions(request, facilityId);
         return orchestrationRunner.run(request, facilityId);
     }
 
@@ -43,9 +45,15 @@ public class ScheduleOrchestrationServiceImpl implements ScheduleOrchestrationSe
      * 派工前置校验：必须在 runtime 落库之前完成，避免“已 persist 却因缺标准失败”。
      * 显式标准 id，或具备可绑定解析的 scope（绑定失败将在派工阶段抛出）。
      */
-    private void validateDispatchPreconditions(ScheduleRunRequest request) {
+    private void validateDispatchPreconditions(ScheduleRunRequest request, Long facilityId) {
         if (!Boolean.TRUE.equals(request.getDispatchWorkOrders())) {
             return;
+        }
+        if (request.getAssigneeTeamId() == null || request.getAssigneeTeamId() <= 0) {
+            throw exception(SCHEDULE_DISPATCH_TEAM_REQUIRED);
+        }
+        if (facilityId == null || facilityId <= 0) {
+            throw exception(SCHEDULE_DISPATCH_FACILITY_REQUIRED);
         }
         if (request.getFieldWorkStandardId() != null) {
             return;

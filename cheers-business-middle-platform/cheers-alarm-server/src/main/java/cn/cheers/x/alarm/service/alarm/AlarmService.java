@@ -111,74 +111,23 @@ public interface AlarmService {
      */
     void closeAlarm(Long id, @Valid AlarmCloseReqVO closeReqVO);
 
-    // ========== 告警查询相关 ==========
-
     /**
-     * 分页查询实时告警列表
-     * 
-     * <p>查询当前所有未关闭的告警，按创建时间倒序排列。</p>
-     *
-     * @param pageReqVO 分页查询条件
-     * @return 实时告警分页结果
-     */
-    PageResult<AlarmRespVO> getRealTimeAlarmPage(AlarmPageReqVO pageReqVO);
-
-    /**
-     * 分页查询历史告警列表
-     * 
-     * <p>查询所有告警（包括已关闭），支持多条件筛选。
-     * 时间范围不超过1年（BR-VAL-005）。</p>
-     *
-     * @param pageReqVO 分页查询条件
-     * @return 历史告警分页结果
-     */
-    PageResult<AlarmRespVO> getHistoricalAlarmPage(AlarmPageReqVO pageReqVO);
-
-    /**
-     * 获取告警详情
-     * 
-     * <p>获取告警的完整信息，包括附件列表和联动执行记录。</p>
-     *
-     * @param id 告警ID
-     * @return 告警详情
-     */
-    AlarmDetailRespVO getAlarmDetail(Long id);
-
-    /**
-     * 根据ID获取告警
-     *
-     * @param id 告警ID
-     * @return 告警信息
+     * 按告警目录编号读那条记录，拼成通知和联动要用的告警信息。
+     * 拼出来的对象不落库。目录里没有这条时返回 null。
      */
     AlarmDO getAlarm(Long id);
-
-    /**
-     * 根据告警编码获取告警
-     *
-     * @param code 告警编码
-     * @return 告警信息
-     */
-    AlarmDO getAlarmByCode(String code);
 
     // ========== 告警抑制相关 ==========
 
     /**
-     * 检查告警是否应该被抑制
-     * 
-     * <p>同一设备在5分钟内触发相同类型告警，后续告警应被抑制（BR-BIZ-001）。</p>
-     *
-     * @param deviceId    设备ID
-     * @param alarmTypeId 告警类型ID
-     * @return 如果应该被抑制返回原告警，否则返回 null
+     * 五分钟合并不在这里做。
+     * 同一设备、同一分类在五分钟内再次出现时，由告警目录写入并到还开着的那条记录。
+     * 这个方法固定返回 null，避免再留一份抑制结果。
      */
     AlarmDO checkSuppression(Long deviceId, Long alarmTypeId);
 
     /**
-     * 更新告警触发次数
-     * 
-     * <p>当告警被抑制时，更新原告警的触发次数。</p>
-     *
-     * @param alarmId 告警ID
+     * 再次出现的次数写在目录记录的脉络里。这个方法不再改另一份次数。
      */
     void incrementTriggerCount(Long alarmId);
 
@@ -234,57 +183,5 @@ public interface AlarmService {
      * @param closeReqVO 关闭请求
      */
     void batchCloseAlarms(List<Long> ids, @Valid AlarmCloseReqVO closeReqVO);
-
-    // ========== 统计查询相关 ==========
-
-    /**
-     * 获取实时告警数量统计
-     * 
-     * <p>按告警级别统计当前未关闭的告警数量。</p>
-     *
-     * @return 各级别告警数量
-     */
-    AlarmCountByLevelVO getRealTimeAlarmCountByLevel();
-
-    /**
-     * 获取今日告警统计
-     * 
-     * <p>统计今日新增告警数量和已处理告警数量。</p>
-     *
-     * @return 今日告警统计
-     */
-    TodayAlarmStatisticsVO getTodayAlarmStatistics();
-
-    /**
-     * 告警数量统计 VO（按级别）
-     */
-    @lombok.Data
-    class AlarmCountByLevelVO {
-        /** 信息级别告警数量 */
-        private Long infoCount;
-        /** 警告级别告警数量 */
-        private Long warningCount;
-        /** 严重级别告警数量 */
-        private Long criticalCount;
-        /** 紧急级别告警数量 */
-        private Long emergencyCount;
-        /** 总数量 */
-        private Long totalCount;
-    }
-
-    /**
-     * 今日告警统计 VO
-     */
-    @lombok.Data
-    class TodayAlarmStatisticsVO {
-        /** 今日新增告警数量 */
-        private Long newCount;
-        /** 今日已处理告警数量 */
-        private Long handledCount;
-        /** 今日已关闭告警数量 */
-        private Long closedCount;
-        /** 当前活跃告警数量 */
-        private Long activeCount;
-    }
 
 }

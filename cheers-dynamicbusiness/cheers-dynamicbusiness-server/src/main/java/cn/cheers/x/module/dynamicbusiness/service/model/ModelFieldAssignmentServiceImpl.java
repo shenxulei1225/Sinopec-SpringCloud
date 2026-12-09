@@ -18,6 +18,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONObject;
+
 import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entitytype.vo.EntityTypeBaseFieldRespVO;
@@ -43,7 +46,7 @@ import cn.cheers.x.module.dynamicbusiness.dal.mysql.relation.RelationFieldLibrar
 import cn.cheers.x.module.dynamicbusiness.enums.entitytype.StorageTypeEnum;
 import cn.cheers.x.module.dynamicbusiness.enums.field.FieldTypeEnum;
 import cn.cheers.x.module.dynamicbusiness.framework.entitytype.EntityTypePlatformFieldSupport;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityRefFieldTarget;
 import cn.cheers.x.module.dynamicbusiness.service.entity.index.ExtensionFieldIndexEligibility;
 import cn.cheers.x.module.dynamicbusiness.service.entity.index.FieldIndexService;
@@ -609,6 +612,15 @@ public class ModelFieldAssignmentServiceImpl implements ModelFieldAssignmentServ
                         log.warn("[getModelFields] 关联字段缺少来源信息, fieldId={}, modelId={}", field.getId(), modelId);
                     }
                 }
+                // 基础字段上的多选引用，目标写在字段库。型号列表要把对方目录交出来，才能勾显示列。
+                if (!StringUtils.hasText(respVO.getTargetEntityType()) && FieldTypeEnum.isEntityRef(field.getType())) {
+                    String target = StringUtils.hasText(assignment.getTargetEntityType())
+                            ? assignment.getTargetEntityType().trim()
+                            : refTargetFromField(field);
+                    if (StringUtils.hasText(target)) {
+                        respVO.setTargetEntityType(target);
+                    }
+                }
                 
                 result.add(respVO);
             }
@@ -717,9 +729,30 @@ public class ModelFieldAssignmentServiceImpl implements ModelFieldAssignmentServ
         }
     }
 
-    /**
-     * 若字段库字段已登记为该业务类型固定列，返回固定列 fieldCode；否则 null。
-     */
+    /** 字段库 options 或 provider 上已经写明的对方目录。不另造目录。 */
+    private static String refTargetFromField(FieldDO field) {
+        if (field == null) {
+            return null;
+        }
+        if (StringUtils.hasText(field.getOptions())) {
+            try {
+                JSONObject obj = JSON.parseObject(field.getOptions());
+                if (obj != null && StringUtils.hasText(obj.getString("targetEntityTypeCode"))) {
+                    return obj.getString("targetEntityTypeCode").trim();
+                }
+            } catch (RuntimeException ignored) {
+                // 选项不是 JSON 时，再看 provider。
+            }
+        }
+        String provider = field.getProviderCode();
+        String prefix = "dynamic-entity:";
+        if (StringUtils.hasText(provider) && provider.startsWith(prefix)) {
+            String code = provider.substring(prefix.length()).trim();
+            return StringUtils.hasText(code) ? code : null;
+        }
+        return null;
+    }
+
     private String findRegisteredBaseFieldCode(String entityTypeCode, FieldDO libraryField) {
         if (libraryField == null || !StringUtils.hasText(entityTypeCode)) {
             return null;

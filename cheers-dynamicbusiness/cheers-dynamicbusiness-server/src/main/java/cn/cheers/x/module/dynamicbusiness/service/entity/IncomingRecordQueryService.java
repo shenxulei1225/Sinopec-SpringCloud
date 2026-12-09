@@ -7,7 +7,7 @@ import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityRelationDO
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.model.ModelDO;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.entity.EntityRelationMapper;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.model.ModelMapper;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.refroute.EntityRefLookupQueryService;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;

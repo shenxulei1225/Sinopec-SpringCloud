@@ -107,8 +107,9 @@ public final class PageCatalogBinding {
                 "task_patrol", "task_record_patrol", "task_execution_step", "patrol_target", "patrol_equipment"),
                 "inspection-task", "inspection-schedule");
         share(pages, List.of(
-                "emergency", "emergency_resource", "emergency_team", "external_rescue_resource", "emergentcy_plan"),
-                "emergency-event", "emergency-plan", "emergency-custom-form", "emergency-resource-map");
+                "emergency", "emergency_resource", "emergency_team", "external_rescue_resource", "emergentcy_plan",
+                "emergency_command_roster"),
+                "emergency-event", "emergency-event-intake", "emergency-plan", "emergency-command-roster", "emergency-custom-form", "emergency-resource-map");
         // 四页各管一本。告警策略、告警联动是业务域，不配基础数据「策略」「联动」整本。
         one(pages, "security-alarm", "alarm");
         one(pages, "security-alarm-rule", "alarm_rule");
@@ -148,12 +149,21 @@ public final class PageCatalogBinding {
         one(pages, "gallery-structure", "Constructure");
         one(pages, "gallery-point", "point");
         one(pages, "gallery-pipeline", "pipeline");
+        one(pages, "line-pipeline", "pipeline");
+        one(pages, "line-pipe", "pipeline_pipe");
+        one(pages, "line-structure", "pipeline_structure");
         one(pages, "gallery-point-binding", "point_binding");
         one(pages, "gallery-customer", "customer");
         one(pages, "gallery-billing", "billing");
+        one(pages, "work-permit-type", "permit_type");
+        one(pages, "work-standard-work", "standard_work");
         one(pages, "work-person-certificate", "person_certificate");
+        one(pages, "work-repair-scheme", "repair_scheme");
+        one(pages, "work-external-contractor", "external_contractor");
+        one(pages, "work-unit-qualification", "unit_qualification");
         one(pages, "work-external-worker", "external_worker");
         one(pages, "work-permit", "work_permit");
+        one(pages, "work-ticket", "work_ticket");
         one(pages, "work-field-record", "repair_field_record");
         one(pages, "station-vehicle-register", "vehicle_list");
         one(pages, "facility-gis", "facility");

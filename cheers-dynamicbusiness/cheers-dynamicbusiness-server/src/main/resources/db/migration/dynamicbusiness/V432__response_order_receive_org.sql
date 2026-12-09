@@ -1,0 +1,23 @@
+-- 指令单记下受理单位。签发人、发令人仍写在原来的格子上。
+SET search_path TO dynamicbusiness;
+
+UPDATE dynamicbusiness.dynamic_operation
+SET extra_inputs = '[{"code":"planId","name":"预案","required":false},{"code":"level","name":"级别","required":true},{"code":"nodeKey","name":"步骤","required":true},{"code":"issuer","name":"签发人","required":false},{"code":"issuedAt","name":"签发时间","required":true},{"code":"transmitter","name":"发令人","required":true},{"code":"transmittedAt","name":"传令时间","required":true},{"code":"receiveOrg","name":"受理单位","required":false},{"code":"orderContent","name":"命令内容","required":true}]'::jsonb,
+    effects = '[
+{"rule":"append_list_item","field":"event_timeline","kind":"response_order","fields":["planId","level","nodeKey","issuer","issuedAt","transmitter","transmittedAt","receiveOrg","orderContent"]}
+]'::jsonb,
+    updater = 'V432',
+    update_time = CURRENT_TIMESTAMP
+WHERE deleted = false
+  AND entity_type_code = 'emergency'
+  AND operation_code = 'issue_response_order';
+
+-- 预案表纸。选项在打开指令单时按这起事件的指挥机构填入，不写进这张表。
+
+INSERT INTO public.bpm_form (name, status, conf, fields, remark, creator, updater, deleted)
+SELECT '公司突发事件应急响应启动令', 0, $conf$
+{"form": {"labelPosition": "left", "size": "default", "labelWidth": "120px", "hideRequiredAsterisk": false, "showMessage": true, "inlineMessage": false}, "submitBtn": {"show": false, "innerText": "提交"}, "resetBtn": {"show": false, "innerText": "重置"}}$conf$, $fields$["{\"_fc_id\": \"ro1\", \"type\": \"fcRow\", \"props\": {\"gutter\": 0}, \"children\": [{\"_fc_id\": \"ro1c\", \"type\": \"col\", \"props\": {\"span\": 24}, \"children\": [{\"_fc_id\": \"ro1t\", \"type\": \"div\", \"title\": \"公司突发事件应急响应启动令\", \"props\": {\"sheet\": \"section\"}}]}]}", "{\"_fc_id\": \"ro2\", \"type\": \"fcRow\", \"props\": {\"gutter\": 0}, \"children\": [{\"_fc_id\": \"ro2a\", \"type\": \"col\", \"props\": {\"span\": 4}, \"children\": [{\"_fc_id\": \"ro2al\", \"type\": \"div\", \"title\": \"签发人\", \"props\": {\"sheet\": \"label\"}}]}, {\"_fc_id\": \"ro2b\", \"type\": \"col\", \"props\": {\"span\": 8}, \"children\": [{\"_fc_id\": \"ro2bf\", \"type\": \"select\", \"field\": \"issuer\", \"title\": \"\", \"options\": [], \"props\": {\"placeholder\": \"请选择\"}}]}, {\"_fc_id\": \"ro2c\", \"type\": \"col\", \"props\": {\"span\": 4}, \"children\": [{\"_fc_id\": \"ro2cl\", \"type\": \"div\", \"title\": \"签发时间\", \"props\": {\"sheet\": \"label\"}}]}, {\"_fc_id\": \"ro2d\", \"type\": \"col\", \"props\": {\"span\": 8}, \"children\": [{\"_fc_id\": \"ro2df\", \"type\": \"input\", \"field\": \"issued_at\", \"title\": \"\", \"props\": {\"placeholder\": \"\"}}]}]}", "{\"_fc_id\": \"ro3\", \"type\": \"fcRow\", \"props\": {\"gutter\": 0}, \"children\": [{\"_fc_id\": \"ro3a\", \"type\": \"col\", \"props\": {\"span\": 4}, \"children\": [{\"_fc_id\": \"ro3al\", \"type\": \"div\", \"title\": \"发令人\", \"props\": {\"sheet\": \"label\"}}]}, {\"_fc_id\": \"ro3b\", \"type\": \"col\", \"props\": {\"span\": 8}, \"children\": [{\"_fc_id\": \"ro3bf\", \"type\": \"select\", \"field\": \"sender\", \"title\": \"\", \"options\": [], \"props\": {\"placeholder\": \"请选择\"}}]}, {\"_fc_id\": \"ro3c\", \"type\": \"col\", \"props\": {\"span\": 4}, \"children\": [{\"_fc_id\": \"ro3cl\", \"type\": \"div\", \"title\": \"传令时间\", \"props\": {\"sheet\": \"label\"}}]}, {\"_fc_id\": \"ro3d\", \"type\": \"col\", \"props\": {\"span\": 8}, \"children\": [{\"_fc_id\": \"ro3df\", \"type\": \"input\", \"field\": \"transmitted_at\", \"title\": \"\", \"props\": {\"placeholder\": \"\"}}]}]}", "{\"_fc_id\": \"ro4\", \"type\": \"fcRow\", \"props\": {\"gutter\": 0}, \"children\": [{\"_fc_id\": \"ro4a\", \"type\": \"col\", \"props\": {\"span\": 4}, \"children\": [{\"_fc_id\": \"ro4al\", \"type\": \"div\", \"title\": \"受理单位\", \"props\": {\"sheet\": \"label\"}}]}, {\"_fc_id\": \"ro4b\", \"type\": \"col\", \"props\": {\"span\": 20}, \"children\": [{\"_fc_id\": \"ro4bf\", \"type\": \"select\", \"field\": \"receive_org\", \"title\": \"\", \"options\": [], \"props\": {\"placeholder\": \"请选择\"}}]}]}", "{\"_fc_id\": \"ro5\", \"type\": \"fcRow\", \"props\": {\"gutter\": 0}, \"children\": [{\"_fc_id\": \"ro5a\", \"type\": \"col\", \"props\": {\"span\": 4}, \"children\": [{\"_fc_id\": \"ro5al\", \"type\": \"div\", \"title\": \"命令内容\", \"props\": {\"sheet\": \"label\"}}]}, {\"_fc_id\": \"ro5b\", \"type\": \"col\", \"props\": {\"span\": 20}, \"children\": [{\"_fc_id\": \"ro5bf\", \"type\": \"input\", \"field\": \"order_content\", \"title\": \"\", \"props\": {\"type\": \"textarea\", \"rows\": 4, \"placeholder\": \"\"}}]}]}"]$fields$,
+       '下达启动指令和宣布解除共用这一张表', 'V432', 'V432', false
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.bpm_form WHERE deleted = false AND name = '公司突发事件应急响应启动令'
+);

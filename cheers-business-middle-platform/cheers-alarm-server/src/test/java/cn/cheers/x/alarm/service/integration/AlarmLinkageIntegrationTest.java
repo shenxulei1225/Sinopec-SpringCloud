@@ -8,11 +8,10 @@ import cn.cheers.x.alarm.controller.admin.vo.type.AlarmTypeEntityVO;
 import cn.cheers.x.alarm.dal.dataobject.AlarmDO;
 import cn.cheers.x.alarm.dal.dataobject.LinkageExecutionDO;
 import cn.cheers.x.alarm.dal.dataobject.LinkageRuleDO;
-import cn.cheers.x.alarm.dal.mysql.AlarmMapper;
+import cn.cheers.x.alarm.service.alarm.AlarmCatalogReader;
 import cn.cheers.x.alarm.dal.mysql.LinkageExecutionMapper;
 import cn.cheers.x.alarm.dal.mysql.LinkageRuleMapper;
 import cn.cheers.x.alarm.enums.*;
-import cn.cheers.x.alarm.service.alarm.AlarmServiceImpl;
 import cn.cheers.x.alarm.service.audit.AlarmAuditServiceImpl;
 import cn.cheers.x.alarm.service.linkage.LinkageServiceImpl;
 import cn.cheers.x.alarm.service.linkage.executor.*;
@@ -54,7 +53,6 @@ import static org.mockito.Mockito.*;
  */
 @Import({
     AlarmTestConfiguration.class, 
-    AlarmServiceImpl.class,
     AlarmAuditServiceImpl.class,
     LinkageServiceImpl.class
 })
@@ -62,13 +60,18 @@ import static org.mockito.Mockito.*;
 public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
 
     @Resource
-    private AlarmServiceImpl alarmService;
-
-    @Resource
     private LinkageServiceImpl linkageService;
 
-    @Resource
-    private AlarmMapper alarmMapper;
+    @MockitoBean
+    private AlarmCatalogReader alarmCatalogReader;
+
+    private long nextCatalogId = 1000L;
+
+    /** 联动只按编号读告警目录。测试里给一个编号，并让读目录返回这条。 */
+    private void inCatalog(AlarmDO alarm) {
+        alarm.setId(nextCatalogId++);
+        when(alarmCatalogReader.read(alarm.getId())).thenReturn(alarm);
+    }
 
     @Resource
     private LinkageRuleMapper linkageRuleMapper;
@@ -112,7 +115,7 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
     // ========== 联动规则匹配测试 ==========
 
     @Test
-    @DisplayName("测试告警触发后匹配联动规则 - 按告警类型匹配")
+    @DisplayName("测试告警目录里的告警匹配联动规则 - 按告警类型匹配")
     void testAlarmTriggerMatchLinkageRule_ByAlarmType() {
         // 准备：创建联动规则（按告警类型匹配）
         LinkageRuleDO linkageRule = AlarmTestDataBuilder.buildLinkageRuleDO()
@@ -124,24 +127,17 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
                 .build();
         linkageRuleMapper.insert(linkageRule);
         
-        // 执行：触发告警
-        AlarmTriggerReqVO triggerReqVO = AlarmTestDataBuilder.buildAlarmTriggerReqVO();
-        triggerReqVO.setAlarmTypeId(AlarmTestDataBuilder.DEFAULT_ALARM_TYPE_ID);
-        AlarmRespVO triggeredAlarm = alarmService.triggerAlarm(triggerReqVO);
-        
-        // 验证：告警创建成功
-        assertNotNull(triggeredAlarm);
-        assertNotNull(triggeredAlarm.getId());
-        
+        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
+        alarm.setAlarmTypeId(AlarmTestDataBuilder.DEFAULT_ALARM_TYPE_ID);
+
         // 验证：联动规则匹配
-        AlarmDO alarm = alarmMapper.selectById(triggeredAlarm.getId());
         List<LinkageRuleDO> matchedRules = linkageService.matchLinkageRules(alarm);
         assertFalse(matchedRules.isEmpty());
         assertEquals(linkageRule.getId(), matchedRules.get(0).getId());
     }
 
     @Test
-    @DisplayName("测试告警触发后匹配联动规则 - 按告警级别匹配")
+    @DisplayName("测试告警目录里的告警匹配联动规则 - 按告警级别匹配")
     void testAlarmTriggerMatchLinkageRule_ByAlarmLevel() {
         // 准备：创建联动规则（按告警级别匹配）
         LinkageRuleDO linkageRule = AlarmTestDataBuilder.buildLinkageRuleDO()
@@ -153,19 +149,16 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
                 .build();
         linkageRuleMapper.insert(linkageRule);
         
-        // 执行：触发紧急级别告警
-        AlarmTriggerReqVO triggerReqVO = AlarmTestDataBuilder.buildAlarmTriggerReqVO();
-        triggerReqVO.setAlarmLevel(AlarmLevelEnum.CRITICAL.getLevel());
-        AlarmRespVO triggeredAlarm = alarmService.triggerAlarm(triggerReqVO);
-        
+        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
+        alarm.setAlarmLevel(AlarmLevelEnum.CRITICAL.getLevel());
+
         // 验证：联动规则匹配
-        AlarmDO alarm = alarmMapper.selectById(triggeredAlarm.getId());
         List<LinkageRuleDO> matchedRules = linkageService.matchLinkageRules(alarm);
         assertFalse(matchedRules.isEmpty());
     }
 
     @Test
-    @DisplayName("测试告警触发后匹配联动规则 - 按告警分类匹配")
+    @DisplayName("测试告警目录里的告警匹配联动规则 - 按告警分类匹配")
     void testAlarmTriggerMatchLinkageRule_ByAlarmCategory() {
         // 准备：创建联动规则（按告警分类匹配）
         LinkageRuleDO linkageRule = AlarmTestDataBuilder.buildLinkageRuleDO()
@@ -177,12 +170,8 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
                 .build();
         linkageRuleMapper.insert(linkageRule);
         
-        // 执行：触发告警
-        AlarmTriggerReqVO triggerReqVO = AlarmTestDataBuilder.buildAlarmTriggerReqVO();
-        AlarmRespVO triggeredAlarm = alarmService.triggerAlarm(triggerReqVO);
-        
-        // 验证：联动规则匹配
-        AlarmDO alarm = alarmMapper.selectById(triggeredAlarm.getId());
+        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
+
         List<LinkageRuleDO> matchedRules = linkageService.matchLinkageRules(alarm);
         assertFalse(matchedRules.isEmpty());
     }
@@ -199,12 +188,8 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
                 .build();
         linkageRuleMapper.insert(linkageRule);
         
-        // 执行：触发告警
-        AlarmTriggerReqVO triggerReqVO = AlarmTestDataBuilder.buildAlarmTriggerReqVO();
-        AlarmRespVO triggeredAlarm = alarmService.triggerAlarm(triggerReqVO);
-        
-        // 验证：禁用的联动规则不匹配
-        AlarmDO alarm = alarmMapper.selectById(triggeredAlarm.getId());
+        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
+
         List<LinkageRuleDO> matchedRules = linkageService.matchLinkageRules(alarm);
         assertTrue(matchedRules.isEmpty());
     }
@@ -216,7 +201,7 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
     void testLinkageExecution_CreateExecutionRecord() {
         // 准备：创建告警
         AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
+        inCatalog(alarm);
         
         // 准备：创建联动规则
         LinkageRuleDO linkageRule = AlarmTestDataBuilder.buildLinkageRuleDO()
@@ -240,7 +225,7 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
     void testGetLinkageExecutionsByAlarmId() {
         // 准备：创建告警
         AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
+        inCatalog(alarm);
         
         // 准备：创建联动执行记录
         LinkageExecutionDO execution1 = AlarmTestDataBuilder.buildLinkageExecutionDO()
@@ -340,7 +325,7 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
     void testRetryLinkageExecution_MaxRetryReached() {
         // 准备：创建告警
         AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
+        inCatalog(alarm);
         
         // 准备：创建已达到最大重试次数的执行记录
         LinkageExecutionDO execution = AlarmTestDataBuilder.buildLinkageExecutionDO()
@@ -360,7 +345,7 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
     void testRetryLinkageExecution_SuccessStatusCannotRetry() {
         // 准备：创建告警
         AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
+        inCatalog(alarm);
         
         // 准备：创建成功状态的执行记录
         LinkageExecutionDO execution = AlarmTestDataBuilder.buildLinkageExecutionDO()
@@ -500,7 +485,7 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
     void testDifferentLinkageActionTypes() {
         // 准备：创建告警
         AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
+        inCatalog(alarm);
         
         // 准备：创建不同动作类型的执行记录
         LinkageExecutionDO notificationExecution = AlarmTestDataBuilder.buildLinkageExecutionDO()
@@ -568,7 +553,7 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
     // ========== 告警触发联动完整流程测试 ==========
 
     @Test
-    @DisplayName("测试告警触发后联动规则匹配和执行记录创建")
+    @DisplayName("测试告警匹配联动规则")
     void testAlarmTriggerWithLinkageRuleMatching() {
         // 准备：创建联动规则
         LinkageRuleDO linkageRule = AlarmTestDataBuilder.buildLinkageRuleDO()
@@ -578,17 +563,8 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
                 .build();
         linkageRuleMapper.insert(linkageRule);
         
-        // 执行：触发告警
-        AlarmTriggerReqVO triggerReqVO = AlarmTestDataBuilder.buildAlarmTriggerReqVO();
-        AlarmRespVO triggeredAlarm = alarmService.triggerAlarm(triggerReqVO);
-        
-        // 验证：告警创建成功
-        assertNotNull(triggeredAlarm);
-        assertNotNull(triggeredAlarm.getId());
-        assertEquals(AlarmStatusEnum.PENDING.getStatus(), triggeredAlarm.getAlarmStatus());
-        
-        // 验证：联动规则匹配
-        AlarmDO alarm = alarmMapper.selectById(triggeredAlarm.getId());
+        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
+
         List<LinkageRuleDO> matchedRules = linkageService.matchLinkageRules(alarm);
         assertFalse(matchedRules.isEmpty());
         
@@ -599,7 +575,7 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
     }
 
     @Test
-    @DisplayName("测试人工上报告警后联动规则匹配")
+    @DisplayName("测试人工上报的告警匹配联动规则")
     void testManualReportAlarmWithLinkageRuleMatching() {
         // 准备：创建联动规则
         LinkageRuleDO linkageRule = AlarmTestDataBuilder.buildLinkageRuleDO()
@@ -609,16 +585,9 @@ public class AlarmLinkageIntegrationTest extends BaseDbUnitTest {
                 .build();
         linkageRuleMapper.insert(linkageRule);
         
-        // 执行：人工上报告警
-        AlarmReportReqVO reportReqVO = AlarmTestDataBuilder.buildAlarmReportReqVO();
-        AlarmRespVO reportedAlarm = alarmService.reportAlarm(reportReqVO);
-        
-        // 验证：告警创建成功
-        assertNotNull(reportedAlarm);
-        assertEquals(AlarmSourceEnum.MANUAL.getSource(), reportedAlarm.getAlarmSource());
-        
-        // 验证：联动规则匹配
-        AlarmDO alarm = alarmMapper.selectById(reportedAlarm.getId());
+        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
+        alarm.setAlarmSource(AlarmSourceEnum.MANUAL.getSource());
+
         List<LinkageRuleDO> matchedRules = linkageService.matchLinkageRules(alarm);
         assertFalse(matchedRules.isEmpty());
     }

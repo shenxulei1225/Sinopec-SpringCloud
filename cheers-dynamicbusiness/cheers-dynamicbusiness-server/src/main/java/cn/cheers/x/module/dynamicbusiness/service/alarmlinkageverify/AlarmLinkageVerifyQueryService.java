@@ -13,9 +13,6 @@ import cn.cheers.x.module.dynamicbusiness.controller.admin.alarmlinkageverify.vo
 import cn.cheers.x.module.dynamicbusiness.controller.admin.alarmlinkageverify.vo.AlarmLinkageVerifySnapshotRespVO.ThresholdRow;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityDO;
 import cn.cheers.x.module.dynamicbusiness.dal.repository.entity.EntityRepository;
-import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmCatalogEnsure;
-import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmRuleCatalogEnsure;
-import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmTypeCatalog;
 import cn.cheers.x.module.dynamicbusiness.dataprocess.PointRuleSource;
 import cn.cheers.x.module.dynamicbusiness.devicehistory.DeviceCollectionPoint;
 import cn.cheers.x.module.dynamicbusiness.devicehistory.DeviceCollectionPointQuery;
@@ -23,13 +20,15 @@ import cn.cheers.x.module.dynamicbusiness.devicehistory.GatewaySessionWrites;
 import cn.cheers.x.module.dynamicbusiness.service.action.ActionFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.action.execution.ActionExecutionDO;
 import cn.cheers.x.module.dynamicbusiness.service.action.execution.ActionExecutionMapper;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmRuleFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityRpcFacadeService;
+import cn.cheers.x.module.dynamicbusiness.service.event.PlatformEventOutboxDO;
+import cn.cheers.x.module.dynamicbusiness.service.event.PlatformEventOutboxMapper;
 import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionDO;
 import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionItemDO;
 import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionItemMapper;
 import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionMapper;
-import cn.cheers.x.module.dynamicbusiness.service.event.PlatformEventOutboxDO;
-import cn.cheers.x.module.dynamicbusiness.service.event.PlatformEventOutboxMapper;
 import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.strategy.PointProcessingRule;
 import lombok.RequiredArgsConstructor;
@@ -45,8 +44,9 @@ import java.util.Set;
 /**
  * 验证页只读查询。
  *
- * <p>管什么：列出带采集点的设备，再按人选中的那一台读已经发出的事件、采集点、告警限值、告警记录和联动执行。卡片给人看已经写下的明细。读数回到恢复线时，告警卡片写成已消除。OPC UA 服务器在不在线只认采集那条会话。</p>
- * <p>不管什么：不上报读数，不判断告警，不调用联动入口，不补目录，不编设备名单，不另写一套阈值，不另开一条探测连接，不编节点标识，不改处理状态词表。</p>
+ * <p>管什么：列出带采集点的设备，再按人选中的那一台读已经发出的事件、采集点、告警限值、告警记录和联动执行。</p>
+ * <p>不管什么：不上报读数，不判断告警，不调用联动入口，不补目录，不编设备名单。</p>
+ * <p>禁止：按中文名称解析字段；注入 CatalogEnsure。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -60,7 +60,6 @@ public class AlarmLinkageVerifyQueryService {
     private final PointRuleSource pointRules;
     private final EntityRpcFacadeService entityRpcFacadeService;
     private final EntityRepository entityRepository;
-    private final AlarmCatalogEnsure alarmCatalogEnsure;
     private final LinkageExecutionMapper linkageExecutionMapper;
     private final LinkageExecutionItemMapper linkageExecutionItemMapper;
     private final ActionExecutionMapper actionExecutionMapper;
@@ -113,10 +112,6 @@ public class AlarmLinkageVerifyQueryService {
         return rows;
     }
 
-    /**
-     * 判断侧按型号套告警规则。这里只把会套到这个点上的限值给人看。
-     * 型号对不上或没有限值时返回空列表，不编一个数字。
-     */
     private List<ThresholdRow> thresholdsOf(String pointCode, long deviceId, Map<Long, Long> models,
                                             Map<Long, Set<Long>> bound, List<PointProcessingRule> rules) {
         List<ThresholdRow> rows = new ArrayList<>();
@@ -132,7 +127,7 @@ public class AlarmLinkageVerifyQueryService {
                 continue;
             }
             ThresholdRow row = new ThresholdRow();
-            row.setRuleName(entityName(rule.getId(), AlarmRuleCatalogEnsure.DIRECTORY));
+            row.setRuleName(entityName(rule.getId(), AlarmRuleFieldCodes.DIRECTORY));
             row.setSignalKind(rule.getSignalKind());
             row.setCompareOp(rule.getCompareOp() == null ? "" : rule.getCompareOp());
             row.setCompareLabel(compareLabel(rule.getCompareOp()));
@@ -143,7 +138,6 @@ public class AlarmLinkageVerifyQueryService {
         return List.copyOf(rows);
     }
 
-    /** 和判断侧同一条：写了型号就只套这种型号；没写型号才看已经挂上的设备。 */
     private static boolean matchesDevice(PointProcessingRule rule, long deviceId,
                                          Map<Long, Long> models, Map<Long, Set<Long>> bound) {
         if (rule.getDeviceModelId() != null) {
@@ -258,9 +252,6 @@ public class AlarmLinkageVerifyQueryService {
         return null;
     }
 
-    /**
-     * 读数回到恢复线时，消除事件是权威。卡片写成已消除，不把词表里的已处理当成人工处理完。
-     */
     private static String handlingOf(String stored, Long alarmId, List<EventRow> events) {
         if (alarmId == null || events == null) {
             return stored;
@@ -278,26 +269,25 @@ public class AlarmLinkageVerifyQueryService {
     }
 
     private List<AlarmRow> alarmsOf(long deviceId, List<EventRow> events) {
-        String deviceField = fieldCode(AlarmTypeCatalog.FIELD_DEVICE);
         List<AlarmRow> rows = new ArrayList<>();
-        for (EntityRespDTO entity : entityRpcFacadeService.list(AlarmTypeCatalog.DIRECTORY, null)) {
-            Long matchedDeviceId = extractDeviceId(fieldValue(entity, deviceField));
+        for (EntityRespDTO entity : entityRpcFacadeService.list(AlarmFieldCodes.DIRECTORY, null)) {
+            Long matchedDeviceId = extractDeviceId(fieldValue(entity, AlarmFieldCodes.DEVICE));
             if (matchedDeviceId == null || matchedDeviceId != deviceId) {
                 continue;
             }
             AlarmRow row = new AlarmRow();
             row.setId(entity.getId());
             row.setName(text(entity.getBaseFields(), "name"));
-            row.setHandling(handlingOf(alarmText(entity, AlarmTypeCatalog.FIELD_HANDLING), entity.getId(), events));
-            row.setContent(alarmText(entity, AlarmTypeCatalog.FIELD_CONTENT));
-            row.setTriggerValue(alarmText(entity, AlarmTypeCatalog.FIELD_TRIGGER));
-            row.setThresholdValue(alarmText(entity, AlarmTypeCatalog.FIELD_THRESHOLD));
-            row.setLevel(alarmText(entity, AlarmTypeCatalog.FIELD_LEVEL));
-            row.setPoint(alarmText(entity, AlarmTypeCatalog.FIELD_POINT));
-            row.setCause(alarmText(entity, AlarmTypeCatalog.FIELD_CAUSE));
-            row.setConsequence(alarmText(entity, AlarmTypeCatalog.FIELD_CONSEQUENCE));
-            row.setReview(alarmText(entity, AlarmTypeCatalog.FIELD_REVIEW));
-            row.setTrace(alarmText(entity, AlarmTypeCatalog.FIELD_TRACE));
+            row.setHandling(handlingOf(alarmText(entity, AlarmFieldCodes.HANDLING_STATUS), entity.getId(), events));
+            row.setContent(alarmText(entity, AlarmFieldCodes.CONTENT));
+            row.setTriggerValue(alarmText(entity, AlarmFieldCodes.TRIGGER_VALUE));
+            row.setThresholdValue(alarmText(entity, AlarmFieldCodes.THRESHOLD));
+            row.setLevel(alarmText(entity, AlarmFieldCodes.LEVEL));
+            row.setPoint(alarmText(entity, AlarmFieldCodes.POINT));
+            row.setCause(alarmText(entity, AlarmFieldCodes.CAUSE));
+            row.setConsequence(alarmText(entity, AlarmFieldCodes.CONSEQUENCE));
+            row.setReview(alarmText(entity, AlarmFieldCodes.REVIEW_STATUS));
+            row.setTrace(alarmText(entity, AlarmFieldCodes.HANDLING_TRACE));
             row.setUpdateTime(entity.getUpdateTime());
             rows.add(row);
         }
@@ -364,8 +354,8 @@ public class AlarmLinkageVerifyQueryService {
         }
     }
 
-    private String alarmText(EntityRespDTO entity, String fieldName) {
-        return text(fieldValue(entity, fieldCode(fieldName)));
+    private String alarmText(EntityRespDTO entity, String fieldCode) {
+        return text(fieldValue(entity, fieldCode));
     }
 
     private String entityName(Long id, String type) {
@@ -377,10 +367,6 @@ public class AlarmLinkageVerifyQueryService {
             return "";
         }
         return entity.getName();
-    }
-
-    private String fieldCode(String name) {
-        return alarmCatalogEnsure.fieldCode(name);
     }
 
     private static Object fieldValue(EntityRespDTO entity, String field) {
@@ -412,7 +398,6 @@ public class AlarmLinkageVerifyQueryService {
         return value.trim();
     }
 
-    /** 告警设备格子里可能是编号，也可能是引用对象。认不出就不当这台设备。 */
     private static Long extractDeviceId(Object raw) {
         if (raw == null) {
             return null;

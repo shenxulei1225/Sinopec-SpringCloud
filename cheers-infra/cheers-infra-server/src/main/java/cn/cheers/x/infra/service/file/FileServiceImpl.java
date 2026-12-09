@@ -242,4 +242,15 @@ public class FileServiceImpl implements FileService {
         return client.getContent(path);
     }
 
+    @Override
+    public String resolveDownloadName(Long configId, String path) {
+        // 上传时 name 是用户选的文件名，path 带目录和时间戳。下载框必须用 name。
+        FileDO row = fileMapper.selectLatestByConfigIdAndPath(configId, path);
+        if (row != null && StrUtil.isNotBlank(row.getName())) {
+            return row.getName().trim();
+        }
+        String fileName = StrUtil.subAfter(path, "/", true);
+        return StrUtil.blankToDefault(fileName, path);
+    }
+
 }

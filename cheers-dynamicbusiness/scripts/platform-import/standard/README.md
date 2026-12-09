@@ -17,6 +17,7 @@
 | `04_model.sql` | 规范型号 `standard` + BASE 字段分配 |
 | `05_categories.sql` | 根 + 国标/行标/企标（稳定编码） |
 | `06_sample_standards.sql` | 参考资料去重样例实体 + 分类挂接 |
+| `08_work_safety_standards.sql` | GB 30871-2022 与中国石化「7+1」八份规定。附件留空，正式全文在条目上上传 |
 | `07_library_layout.sql` | SINGLE 布局：软删型号栏；Who=标准条目实体；分类→实体连线 |
 
 ## 执行

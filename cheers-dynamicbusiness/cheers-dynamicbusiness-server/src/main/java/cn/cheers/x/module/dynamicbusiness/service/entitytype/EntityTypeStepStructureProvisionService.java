@@ -153,7 +153,8 @@ public class EntityTypeStepStructureProvisionService {
     }
 
     private static boolean seedAllowMixed(String entityTypeCode) {
-        return "task".equals(entityTypeCode.trim().toLowerCase(Locale.ROOT));
+        String code = entityTypeCode.trim().toLowerCase(Locale.ROOT);
+        return "task".equals(code) || "sop".equals(code);
     }
 
     private String seedEditorKind(String entityTypeCode) {
@@ -163,6 +164,10 @@ public class EntityTypeStepStructureProvisionService {
         }
         if ("inspection_item".equals(code)) {
             return "step_tree_pack";
+        }
+        // 标准作业的做法写在步骤说明里。详情按节点数组展示，不要求先挂一条动作才看得见。
+        if ("standard_work".equals(code)) {
+            return "step_tree";
         }
         return "step_nodes";
     }
@@ -175,8 +180,11 @@ public class EntityTypeStepStructureProvisionService {
         if ("inspection_item".equals(code)) {
             return List.of("action");
         }
+        if ("standard_work".equals(code)) {
+            return List.of("action");
+        }
         if ("sop".equals(code)) {
-            return List.of("inspection_item");
+            return List.of("inspection_item", "standard_work");
         }
         // 任务台账（底座 task；巡检任务是子数据类型，物理表仍是 ent_task）
         if ("task".equals(code)) {

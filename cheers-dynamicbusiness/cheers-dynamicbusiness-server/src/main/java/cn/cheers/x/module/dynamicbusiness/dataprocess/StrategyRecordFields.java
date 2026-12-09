@@ -1,16 +1,20 @@
 package cn.cheers.x.module.dynamicbusiness.dataprocess;
 
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmModelCodes;
+
 /**
- * 通用策略记录上的列名。
- * 判定模块不认这些中文名。动态业务按这些列把已发布的记录交给判定模块。
- * 不占用告警策略已经在用的「条件」「告警规则」。
+ * 通用策略记录上的平台字段编码。
+ *
+ * <p>负责：判定模块读取已发布策略时使用的列编码。</p>
+ * <p>不负责：创建字段、按中文名称找列、运行时补建。</p>
  */
 public final class StrategyRecordFields {
 
-    public static final String DIRECTORY = AlarmStrategyCatalogEnsure.DIRECTORY;
-    public static final String MODEL = "通用策略";
+    public static final String DIRECTORY = "alarm_strategy";
+    public static final String MODEL = AlarmModelCodes.STRATEGY_GENERIC;
+    public static final String MODEL_NAME = "通用策略";
 
-    public static final String KIND = "记录种类";
+    public static final String KIND = "strategy_record_kind";
     public static final String KIND_DOMAIN = "DOMAIN";
     public static final String KIND_STRATEGY = "STRATEGY";
     public static final String KIND_CONDITION = "CONDITION";
@@ -19,16 +23,16 @@ public final class StrategyRecordFields {
     public static final String ACTION_SKIP = "不执行";
     public static final String ACTION_RUN = "执行";
 
-    public static final String CONDITION_IDS = "策略条件";
-    public static final String MATCH = "条件算法";
-    public static final String ACTION_IDS = "策略动作";
-    public static final String ACTION_MODE = "动作做法";
-    public static final String DOMAIN_CODE = "所属域";
+    public static final String CONDITION_IDS = "strategy_conditions";
+    public static final String MATCH = "strategy_condition_match";
+    public static final String ACTION_IDS = "strategy_actions";
+    public static final String ACTION_MODE = "strategy_action_mode";
+    public static final String DOMAIN_CODE = "strategy_domain";
 
-    public static final String CONDITION_CATALOG = "条件目录";
-    public static final String ACTION_CATALOG = "动作目录";
-    public static final String COMBINE = "合并办法";
-    public static final String ALLOWED_MODES = "允许做法";
+    public static final String CONDITION_CATALOG = "strategy_condition_catalog";
+    public static final String ACTION_CATALOG = "strategy_action_catalog";
+    public static final String COMBINE = "strategy_combine";
+    public static final String ALLOWED_MODES = "strategy_allowed_modes";
 
     public static final String MATCH_OPTIONS = """
             [{"label":"有一条成立","value":"ANY"},{"label":"全部成立","value":"ALL"}]""";

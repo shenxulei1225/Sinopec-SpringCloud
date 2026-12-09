@@ -24,17 +24,26 @@ public final class BusinessCapabilityPackRegistry {
      * 告警策略打开告警业务域「告警策略」，告警联动打开告警业务域「告警联动」。
      * 不把基础数据「策略」「联动」整本算给告警。入廊客户管理和收费管理各打开已有的那一本目录。没写在这里的页面，不单独占一本目录。
      */
-    private static final Map<String, String> PAGE_CATALOG = Map.of(
-            "security-alarm", "alarm",
-            "security-alarm-rule", "alarm_rule",
-            "alarm-strategy", "strategy_alarm",
-            "alarm-linkage", "linkage_alarm",
-            "gallery-customer", "customer",
-            "gallery-billing", "billing",
-            "work-person-certificate", "person_certificate",
-            "work-external-worker", "external_worker",
-            "work-permit", "work_permit",
-            "work-field-record", "repair_field_record");
+    private static final Map<String, String> PAGE_CATALOG = Map.ofEntries(
+            Map.entry("security-alarm", "alarm"),
+            Map.entry("security-alarm-rule", "alarm_rule"),
+            Map.entry("alarm-strategy", "strategy_alarm"),
+            Map.entry("alarm-linkage", "linkage_alarm"),
+            Map.entry("gallery-customer", "customer"),
+            Map.entry("gallery-billing", "billing"),
+            Map.entry("work-permit-type", "permit_type"),
+            Map.entry("work-standard-work", "standard_work"),
+            Map.entry("work-person-certificate", "person_certificate"),
+            Map.entry("work-external-contractor", "external_contractor"),
+            Map.entry("work-unit-qualification", "unit_qualification"),
+            Map.entry("work-external-worker", "external_worker"),
+            Map.entry("work-repair-scheme", "repair_scheme"),
+            Map.entry("work-permit", "work_permit"),
+            Map.entry("work-ticket", "work_ticket"),
+            Map.entry("work-field-record", "repair_field_record"),
+            Map.entry("line-pipeline", "pipeline"),
+            Map.entry("line-pipe", "pipeline_pipe"),
+            Map.entry("line-structure", "pipeline_structure"));
 
     static {
         register(new BusinessCapabilityPackDefinition(
@@ -54,10 +63,13 @@ public final class BusinessCapabilityPackRegistry {
         register(new BusinessCapabilityPackDefinition(
                 "emergency",
                 "应急",
-                "事件列表、应急预案、自定义表单、应急资源",
+                "事件列表、应急事件接报、应急预案、应急指挥机构配置、紧急通讯录、应急专家库、自定义表单、应急资源",
                 List.of(
                         "emergency-event",
+                        "emergency-event-intake",
                         "emergency-plan",
+                        "emergency-command-roster",
+                        "emergency-contact",
                         "emergency-custom-form",
                         "emergency-resource-map"),
                 List.of(
@@ -65,7 +77,10 @@ public final class BusinessCapabilityPackRegistry {
                         "emergency_resource",
                         "emergency_team",
                         "external_rescue_resource",
-                        "emergentcy_plan"),
+                        "emergentcy_plan",
+                        "emergency_command_roster",
+                        "emergency_contact",
+                        "emergency_expert"),
                 List.of("organization", "facility")));
         register(new BusinessCapabilityPackDefinition(
                 "security-video",
@@ -138,14 +153,27 @@ public final class BusinessCapabilityPackRegistry {
         register(new BusinessCapabilityPackDefinition(
                 "work-management",
                 "作业管理",
-                "人员资质、外部施工人员、作业许可和现场作业记录。场站作业、管线作业和抢修都走这里",
+                "作业申请、许可证类型、标准作业库、人员资质、单位资质、外部施工单位、外部施工人员、抢修方案、作业许可、作业票和现场作业记录。场站作业、管线作业和抢修都走这里",
                 List.of(
+                        "work-apply",
+                        "work-permit-type",
+                        "work-standard-work",
                         "work-person-certificate",
+                        "work-external-contractor",
+                        "work-unit-qualification",
                         "work-external-worker",
+                        "work-repair-scheme",
                         "work-permit",
+                        "work-ticket",
                         "work-field-record"),
-                List.of("person_certificate", "external_worker", "work_permit", "repair_field_record"),
+                List.of("permit_type", "standard_work", "person_certificate", "external_contractor", "unit_qualification", "external_worker", "work_permit", "work_ticket", "repair_field_record"),
                 List.of("organization", "facility")));
+        register(new BusinessCapabilityPackDefinition(
+                "line-management",
+                "管线管理",
+                "长输管线的管线、管道和管线构筑物。不并进管廊",
+                List.of("line-pipeline", "line-pipe", "line-structure"),
+                List.of("pipeline", "pipeline_pipe", "pipeline_structure")));
         register(new BusinessCapabilityPackDefinition(
                 "equipment",
                 "设备管理",

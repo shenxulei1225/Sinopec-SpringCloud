@@ -38,6 +38,12 @@ public interface TaskExecutionSessionService {
     void deletePendingExecution(Long executionRecordId);
 
     /**
+     * 这条任务上还没开跑的执行账编号。
+     * 更新任务删掉这些旧待执行，再按新计划重写。已经开跑的不返回。
+     */
+    List<Long> listPendingRecordIds(Long taskId);
+
+    /**
      * 往这次执行的账里记一条过程。
      * 没有账本编号或找不到这本账 → 失败，不按设备号猜。
      */

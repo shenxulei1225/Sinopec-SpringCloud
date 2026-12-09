@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:flowable="http://flowable.org/bpmn"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             targetNamespace="http://cheers.x/work-permit">
+  <!-- work-permit-audit：作业许可提交后的审批；candidateStrategy=36 发起人自己（可在管理端改成角色） -->
+  <process id="work-permit-audit" name="作业许可审批" isExecutable="true">
+    <startEvent id="start" name="提交"/>
+    <userTask id="audit_task" name="审批"
+              flowable:assignee="${initiator}"
+              flowable:candidateStrategy="36"/>
+    <endEvent id="end" name="结束"/>
+
+    <sequenceFlow sourceRef="start" targetRef="audit_task"/>
+    <sequenceFlow sourceRef="audit_task" targetRef="end"/>
+  </process>
+</definitions>

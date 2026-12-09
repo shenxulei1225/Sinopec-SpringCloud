@@ -5,7 +5,7 @@ import cn.cheers.x.module.dynamicbusiness.dal.dataobject.datapermission.CatalogO
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entitytype.EntityTypeDO;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.entitytype.EntityTypeMapper;
 import cn.cheers.x.module.dynamicbusiness.framework.entity.EntityTableNameHandler;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.framework.tenant.TenantPhysicalTableNames;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityDedicatedColumnService;
 import jakarta.annotation.Resource;
@@ -28,8 +28,8 @@ import java.util.Set;
 
 /**
  * 把一个范围起点（任职所在的管理单元，或右上角选中的站）换算成某本目录上的条件，并按条件查记录编号。
- * 例：起点是「组织机构 · 厦门作业区 · 含下级」，算设备目录时：
- * 厦门作业区 → 所属作业区是它的管线段 → 挂在这些段上的场站 → 条件「设备的所属场站在这些站里」。
+ * 例：起点是组织机构里的一个单位、含下级，算设备目录时：
+ * 这个单位 → 所属组织落在它上面的管线段 → 挂在这些段上的场站 → 条件「设备的所属场站在这些站里」。
  * 只读数据，不写任何表，不补声明或归属值。
  */
 @Component
@@ -51,8 +51,8 @@ class DataScopeConditionResolver {
     /**
      * 这个起点在这本目录上的条件，条件之间取并集。
      * 这本目录就是起点所在目录时，只有一条落在记录编号上的条件。
-     * 否则每条能逐跳到达起点所在目录的归属声明各给一条条件：例如起点是厦门作业区时，
-     * 应急事件「所属管线段在厦门作业区的段上」和「所属场站在这些段的站里」两条都算，命中任一条可见。
+     * 否则每条能逐跳到达起点所在目录的归属声明各给一条条件。
+     * 应急事件名单不走这里，按任职所在的集团、公司、所属单位另判。
      * 起点是一座站时，所属管线段到不了场站，只剩所属场站一条。
      *
      * @return 条件；这本目录逐跳到不了起点所在目录时返回空列表（这个起点对它不起作用）
@@ -197,22 +197,40 @@ class DataScopeConditionResolver {
     }
 
     /**
-     * 启用记录的编号、名称、上级编号。上级为空或 0 时上级编号为空，数据页把它放在树的最外层。
+     * 启用记录的编号、名称、上级编号，以及它在管线分类树上的顺序。
+     * 上级为空或 0 时上级编号为空，数据页把它放在树的最外层。
+     * 顺序只认管线分类上的 sort 和分类编号，与数据目录左侧分类树相同。不按名称排。
+     * 一条记录绑了多个管线分类时，取 sort、分类编号最小的那一个。没绑分类的排在后面。
      */
     List<PipelineSegmentNode> selectEnabledTreeRecords(String registryCode, Collection<Long> ids) {
         if (ids.isEmpty()) {
             return List.of();
         }
         List<Object> args = new ArrayList<>();
-        String sql = "SELECT id, name, parent_id FROM " + tableOf(registryCode)
-                + " WHERE deleted = false AND status = 1 AND id IN ("
-                + placeholders(ids, args) + ") ORDER BY name, id";
+        String link = TenantPhysicalTableNames.requirePhysical("dynamic_category_entity_link");
+        String sql = "SELECT e.id, e.name, e.parent_id, cat.sort AS catalog_sort, cat.id AS catalog_id FROM "
+                + tableOf(registryCode) + " e "
+                + "LEFT JOIN LATERAL ("
+                + "SELECT c.sort, c.id FROM " + link + " l "
+                + "JOIN dynamic_category c ON c.id = l.category_id AND c.deleted = false "
+                + "AND c.category_type_code = ? "
+                + "WHERE l.deleted = false AND l.entity_id = e.id AND l.entity_type_code = ? "
+                + "ORDER BY c.sort NULLS LAST, c.id LIMIT 1"
+                + ") cat ON true "
+                + "WHERE e.deleted = false AND e.status = 1 AND e.id IN ("
+                + placeholders(ids, args) + ") "
+                + "ORDER BY cat.sort NULLS LAST, cat.id NULLS LAST, e.id";
+        args.add(0, registryCode);
+        args.add(1, registryCode);
         return jdbcTemplate.query(sql, (rs, i) -> {
             long id = rs.getLong("id");
             String name = rs.getString("name");
             long parentId = rs.getLong("parent_id");
             boolean parentMissing = rs.wasNull() || parentId <= 0;
-            return new PipelineSegmentNode(id, name, parentMissing ? null : parentId);
+            Integer catalogSort = rs.getObject("catalog_sort") == null ? null : rs.getInt("catalog_sort");
+            long catalogId = rs.getLong("catalog_id");
+            Long catalogKey = rs.wasNull() ? null : catalogId;
+            return new PipelineSegmentNode(id, name, parentMissing ? null : parentId, catalogSort, catalogKey);
         }, args.toArray());
     }
 

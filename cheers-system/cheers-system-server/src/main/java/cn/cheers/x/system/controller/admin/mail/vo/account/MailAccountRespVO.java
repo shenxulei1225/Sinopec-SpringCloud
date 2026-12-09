@@ -1,5 +1,6 @@
 package cn.cheers.x.system.controller.admin.mail.vo.account;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
@@ -18,7 +19,8 @@ public class MailAccountRespVO {
     @Schema(description = "用户名", requiredMode = Schema.RequiredMode.REQUIRED, example = "yudao")
     private String username;
 
-    @Schema(description = "密码", requiredMode = Schema.RequiredMode.REQUIRED, example = "123456")
+    /** 授权码只存在账号里。查询不返回，页面留空表示不修改。 */
+    @JsonIgnore
     private String password;
 
     @Schema(description = "SMTP 服务器域名", requiredMode = Schema.RequiredMode.REQUIRED, example = "www.iocoder.cn")

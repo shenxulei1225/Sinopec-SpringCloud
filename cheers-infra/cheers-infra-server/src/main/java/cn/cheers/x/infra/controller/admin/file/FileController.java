@@ -141,7 +141,8 @@ public class FileController {
             response.setStatus(HttpStatus.NOT_FOUND.value());
             return;
         }
-        writeAttachment(response, path, content);
+        // 下载名用上传时的原文件名。path 含目录，浏览器会把斜线收成下划线，看起来就不是原名。
+        writeAttachment(response, fileService.resolveDownloadName(configId, path), content);
     }
 
     @GetMapping("/page")

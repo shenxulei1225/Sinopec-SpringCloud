@@ -87,6 +87,11 @@ public interface EntityCoreService {
     void delete(Long id, String entityTypeCode);
 
     /**
+     * 从库里删掉这一行（不打删除标记）。默认「删除」配了物理删除时由通用删除调用。
+     */
+    void physicalDelete(Long id, String entityTypeCode);
+
+    /**
      * 获取单个实体详情（本体）。
      *
      * @param id 实体ID

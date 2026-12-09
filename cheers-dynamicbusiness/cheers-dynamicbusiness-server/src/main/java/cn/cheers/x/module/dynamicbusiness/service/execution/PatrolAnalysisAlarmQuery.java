@@ -8,7 +8,7 @@ import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.FieldFilter
 import cn.cheers.x.module.dynamicbusiness.controller.admin.inspection.vo.AnalysisAlarmItemRespVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.inspection.vo.AnalysisAlarmListRespVO;
 import cn.cheers.x.module.dynamicbusiness.enums.entity.EntityQueryScene;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityRpcFacadeService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityService;
 import jakarta.annotation.Resource;

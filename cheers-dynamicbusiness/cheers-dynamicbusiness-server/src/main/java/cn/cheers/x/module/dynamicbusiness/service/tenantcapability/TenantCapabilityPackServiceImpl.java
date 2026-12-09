@@ -48,6 +48,8 @@ public class TenantCapabilityPackServiceImpl implements TenantCapabilityPackServ
     @Resource
     private RepairBaseCatalogWriter repairBaseCatalogWriter;
     @Resource
+    private AlarmCatalogWriter alarmCatalogWriter;
+    @Resource
     private FoundationCatalogWriter foundationCatalogWriter;
     @Resource
     private EntityTypeCategoryBootstrapService entityTypeCategoryBootstrapService;
@@ -327,6 +329,9 @@ public class TenantCapabilityPackServiceImpl implements TenantCapabilityPackServ
                 TEMPLATE_TENANT_ID,
                 code);
         log.info("[copyCatalogRowFromTemplate][target={}][code={}][inserted={}]", targetTenantId, code, inserted);
+        if (inserted > 0) {
+            copyOperationsFromTemplate(targetTenantId, code);
+        }
         if (inserted > 0 && RepairStandardCatalogWriter.CATALOG.equals(code)) {
             repairStandardCatalogWriter.writeForNewCatalog(targetTenantId);
         }
@@ -339,6 +344,11 @@ public class TenantCapabilityPackServiceImpl implements TenantCapabilityPackServ
             TenantUtils.execute(targetTenantId, () ->
                     entityTypeCategoryBootstrapService.ensureForEntityTypeCode(code));
         }
+        if (inserted > 0 && AlarmCatalogWriter.CATALOGS.contains(code)) {
+            alarmCatalogWriter.writeForNewCatalog(targetTenantId, code);
+            TenantUtils.execute(targetTenantId, () ->
+                    entityTypeCategoryBootstrapService.ensureForEntityTypeCode(code));
+        }
         if (inserted > 0 && FoundationCatalogWriter.CATALOGS.contains(code)) {
             foundationCatalogWriter.writeForNewCatalog(targetTenantId, code);
             // 只在这本目录刚插入之后建分类种类和数据页。组织机构在这里是分类即实体。已有目录不进这个分支。
@@ -346,6 +356,108 @@ public class TenantCapabilityPackServiceImpl implements TenantCapabilityPackServ
                     entityTypeCategoryBootstrapService.ensureForEntityTypeCode(code));
         }
         return inserted > 0;
+    }
+
+    /**
+     * 目录刚插入时，一并复制模板租户上这本目录的业务操作（含默认操作挂的条件和效果）。
+     * 若本目录是某共用形状的成员，同时复制形状定义、成员行、挂在形状上的操作。
+     * 只在这一刻调用。目录已经在了不再补；模板没有就不写。
+     */
+    private void copyOperationsFromTemplate(Long targetTenantId, String code) {
+        int copied = jdbcTemplate.update(
+                """
+                        INSERT INTO dynamicbusiness.dynamic_operation (
+                            entity_type_code, shared_shape_code, operation_code, operation_name,
+                            state_field, from_states, to_state,
+                            editable_fields, extra_inputs, criteria, effects, log_template, page_codes, page_action,
+                            sort_no, delete_mode, creator, updater, tenant_id)
+                        SELECT entity_type_code, shared_shape_code, operation_code, operation_name,
+                               state_field, from_states, to_state,
+                               editable_fields, extra_inputs, criteria, effects, log_template, page_codes, page_action,
+                               sort_no, delete_mode, 'pack-open', 'pack-open', ?
+                        FROM dynamicbusiness.dynamic_operation
+                        WHERE tenant_id = ? AND entity_type_code = ? AND deleted = false
+                          AND (shared_shape_code IS NULL OR shared_shape_code = '')
+                          AND NOT EXISTS (
+                              SELECT 1 FROM dynamicbusiness.dynamic_operation own
+                              WHERE own.deleted = false AND own.tenant_id = ?
+                                AND own.entity_type_code = dynamic_operation.entity_type_code
+                                AND own.operation_code = dynamic_operation.operation_code
+                                AND COALESCE(own.shared_shape_code, '') = '')
+                        """,
+                targetTenantId, TEMPLATE_TENANT_ID, code, targetTenantId);
+        int shapes = copySharedShapesForCatalog(targetTenantId, code);
+        log.info("[copyOperationsFromTemplate][target={}][code={}][copied={}][shapes={}]",
+                targetTenantId, code, copied, shapes);
+    }
+
+    /**
+     * 把模板租户里「本目录作为成员」的共用形状、成员行、形状上的业务操作一并抄到目标租户。
+     * 形状或操作已存在则跳过，不重复插入。
+     */
+    private int copySharedShapesForCatalog(Long targetTenantId, String catalogCode) {
+        List<String> shapeCodes = jdbcTemplate.query(
+                """
+                        SELECT shape_code FROM dynamicbusiness.dynamic_shared_shape_member
+                        WHERE deleted = false AND tenant_id = ? AND entity_type_code = ?
+                        """,
+                (rs, rowNum) -> rs.getString(1),
+                TEMPLATE_TENANT_ID, catalogCode);
+        int shapeOps = 0;
+        for (String shapeCode : shapeCodes) {
+            if (!StringUtils.hasText(shapeCode)) {
+                continue;
+            }
+            jdbcTemplate.update(
+                    """
+                            INSERT INTO dynamicbusiness.dynamic_shared_shape (
+                                code, name, field_codes, creator, updater, tenant_id)
+                            SELECT code, name, field_codes, 'pack-open', 'pack-open', ?
+                            FROM dynamicbusiness.dynamic_shared_shape
+                            WHERE deleted = false AND tenant_id = ? AND code = ?
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM dynamicbusiness.dynamic_shared_shape s
+                                  WHERE s.deleted = false AND s.tenant_id = ? AND s.code = ?)
+                            """,
+                    targetTenantId, TEMPLATE_TENANT_ID, shapeCode, targetTenantId, shapeCode);
+            jdbcTemplate.update(
+                    """
+                            INSERT INTO dynamicbusiness.dynamic_shared_shape_member (
+                                shape_code, entity_type_code, creator, updater, tenant_id)
+                            SELECT shape_code, entity_type_code, 'pack-open', 'pack-open', ?
+                            FROM dynamicbusiness.dynamic_shared_shape_member
+                            WHERE deleted = false AND tenant_id = ? AND shape_code = ? AND entity_type_code = ?
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM dynamicbusiness.dynamic_shared_shape_member m
+                                  WHERE m.deleted = false AND m.tenant_id = ?
+                                    AND m.shape_code = ? AND m.entity_type_code = ?)
+                            """,
+                    targetTenantId, TEMPLATE_TENANT_ID, shapeCode, catalogCode,
+                    targetTenantId, shapeCode, catalogCode);
+            shapeOps += jdbcTemplate.update(
+                    """
+                            INSERT INTO dynamicbusiness.dynamic_operation (
+                                entity_type_code, shared_shape_code, operation_code, operation_name,
+                                state_field, from_states, to_state,
+                                editable_fields, extra_inputs, criteria, effects, log_template, page_codes, page_action,
+                                sort_no, delete_mode, creator, updater, tenant_id)
+                            SELECT entity_type_code, shared_shape_code, operation_code, operation_name,
+                                   state_field, from_states, to_state,
+                                   editable_fields, extra_inputs, criteria, effects, log_template, page_codes, page_action,
+                                   sort_no, delete_mode, 'pack-open', 'pack-open', ?
+                            FROM dynamicbusiness.dynamic_operation
+                            WHERE tenant_id = ? AND entity_type_code = ? AND shared_shape_code = ?
+                              AND deleted = false
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM dynamicbusiness.dynamic_operation own
+                                  WHERE own.deleted = false AND own.tenant_id = ?
+                                    AND own.entity_type_code = ? AND own.operation_code = dynamic_operation.operation_code
+                                    AND own.shared_shape_code = ?)
+                            """,
+                    targetTenantId, TEMPLATE_TENANT_ID, shapeCode, shapeCode,
+                    targetTenantId, shapeCode, shapeCode);
+        }
+        return shapeOps;
     }
 
     private Long findTenantAdminRoleId(Long tenantId) {

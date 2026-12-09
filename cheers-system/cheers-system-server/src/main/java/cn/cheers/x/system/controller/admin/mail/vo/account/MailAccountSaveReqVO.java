@@ -21,8 +21,7 @@ public class MailAccountSaveReqVO {
     @NotNull(message = "用户名不能为空")
     private String username;
 
-    @Schema(description = "密码", requiredMode = Schema.RequiredMode.REQUIRED, example = "123456")
-    @NotNull(message = "密码必填")
+    @Schema(description = "授权码。新建时必填。修改时留空表示不改已经保存的授权码")
     private String password;
 
     @Schema(description = "SMTP 服务器域名", requiredMode = Schema.RequiredMode.REQUIRED, example = "www.iocoder.cn")

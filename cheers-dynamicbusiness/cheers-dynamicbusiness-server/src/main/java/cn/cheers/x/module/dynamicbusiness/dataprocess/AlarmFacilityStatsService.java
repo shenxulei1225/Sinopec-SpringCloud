@@ -8,7 +8,8 @@ import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityCategoryRe
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.category.CategoryMapper;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.category.CategoryTypeMapper;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.entity.EntityCategoryRelationMapper;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityRpcFacadeService;
 import jakarta.annotation.Resource;
 import org.springframework.context.annotation.Lazy;
@@ -23,7 +24,10 @@ import java.util.Map;
 
 /**
  * 按这一座站的告警记录，和每条记录挂上的分类，算出统计。
- * 不写告警。不在读的时候补一条记录。缺站、缺级别列就失败。
+ *
+ * <p>管什么：按平台字段编码读级别和处理状态，汇总分类树统计。</p>
+ * <p>不管什么：写告警；创建目录；按中文名称找字段。</p>
+ * <p>禁止：读路径补一条记录；注入 CatalogEnsure。</p>
  */
 @Service
 public class AlarmFacilityStatsService {
@@ -38,8 +42,6 @@ public class AlarmFacilityStatsService {
     @Resource
     private EntityCategoryRelationMapper relationMapper;
     @Resource
-    private AlarmCatalogEnsure alarmCatalogEnsure;
-    @Resource
     @Lazy
     private EntityRpcFacadeService entityRpcFacadeService;
 
@@ -51,11 +53,9 @@ public class AlarmFacilityStatsService {
         if (facilityId <= 0) {
             throw new ServiceException(400, "先选择这一座站，再看告警。");
         }
-        List<CategoryDO> categories = categoryMapper.selectByCategoryTypeCode(AlarmTypeCatalog.DIRECTORY);
-        CategoryTypeDO type = categoryTypeMapper.selectByCategoryTypeCode(AlarmTypeCatalog.DIRECTORY);
+        List<CategoryDO> categories = categoryMapper.selectByCategoryTypeCode(AlarmFieldCodes.DIRECTORY);
+        CategoryTypeDO type = categoryTypeMapper.selectByCategoryTypeCode(AlarmFieldCodes.DIRECTORY);
         Long rootId = type == null ? null : type.getTopLevelCategoryId();
-        String levelCode = alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_LEVEL);
-        String handlingCode = alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_HANDLING);
         Map<Long, Long> parentOf = new LinkedHashMap<>();
         Map<Long, CategoryDO> byId = new LinkedHashMap<>();
         for (CategoryDO category : categories) {
@@ -74,11 +74,11 @@ public class AlarmFacilityStatsService {
             if (entity.getId() == null) {
                 continue;
             }
-            String level = text(entity, levelCode);
+            String level = text(entity, AlarmFieldCodes.LEVEL);
             if (!AlarmFacilityCount.isCountedLevel(level)) {
                 continue;
             }
-            String status = text(entity, handlingCode);
+            String status = text(entity, AlarmFieldCodes.HANDLING_STATUS);
             List<Long> deepest = AlarmFacilityCount.deepest(linked.get(entity.getId()), parentOf);
             for (Long categoryId : deepest) {
                 Map<String, AlarmFacilityCount.Cell> levels = direct.computeIfAbsent(
@@ -117,7 +117,7 @@ public class AlarmFacilityStatsService {
                 if (entity == null) {
                     continue;
                 }
-                changed.add(changedOf(entity, countedOn.get(changedId), levelCode, handlingCode));
+                changed.add(changedOf(entity, countedOn.get(changedId)));
             }
         }
         view.setChanged(changed);
@@ -125,7 +125,7 @@ public class AlarmFacilityStatsService {
     }
 
     public Long facilityOf(long entityId) {
-        EntityRespDTO entity = entityRpcFacadeService.get(entityId, AlarmTypeCatalog.DIRECTORY);
+        EntityRespDTO entity = entityRpcFacadeService.get(entityId, AlarmFieldCodes.DIRECTORY);
         if (entity == null) {
             return null;
         }
@@ -143,7 +143,7 @@ public class AlarmFacilityStatsService {
         List<Long> entityIds = new ArrayList<>(linked.keySet());
         for (int offset = 0; offset < entityIds.size(); offset += BATCH) {
             List<Long> batch = entityIds.subList(offset, Math.min(offset + BATCH, entityIds.size()));
-            for (EntityRespDTO entity : entityRpcFacadeService.listByIds(batch, AlarmTypeCatalog.DIRECTORY)) {
+            for (EntityRespDTO entity : entityRpcFacadeService.listByIds(batch, AlarmFieldCodes.DIRECTORY)) {
                 if (entity.getId() == null) {
                     continue;
                 }
@@ -167,7 +167,7 @@ public class AlarmFacilityStatsService {
             return linked;
         }
         List<EntityCategoryRelationDO> relations = relationMapper.selectByCategoryIds(
-                categoryIds, AlarmTypeCatalog.DIRECTORY);
+                categoryIds, AlarmFieldCodes.DIRECTORY);
         for (EntityCategoryRelationDO relation : relations) {
             if (relation.getEntityId() == null || relation.getCategoryId() == null) {
                 continue;
@@ -177,22 +177,21 @@ public class AlarmFacilityStatsService {
         return linked;
     }
 
-    private AlarmFacilityStatsView.ChangedAlarm changedOf(
-            EntityRespDTO entity, Long categoryId, String levelCode, String handlingCode) {
+    private AlarmFacilityStatsView.ChangedAlarm changedOf(EntityRespDTO entity, Long categoryId) {
         AlarmFacilityStatsView.ChangedAlarm changed = new AlarmFacilityStatsView.ChangedAlarm();
         changed.setId(entity.getId());
         changed.setCategoryId(categoryId);
         changed.setName(baseText(entity, "name"));
-        changed.setLevel(text(entity, levelCode));
-        changed.setStatus(text(entity, handlingCode));
-        changed.setContent(text(entity, alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_CONTENT)));
-        changed.setDevice(text(entity, alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_DEVICE)));
-        changed.setLocation(text(entity, alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_LOCATION)));
-        changed.setTriggerValue(text(entity, alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_TRIGGER)));
-        changed.setThreshold(text(entity, alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_THRESHOLD)));
-        changed.setPoint(text(entity, alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_POINT)));
-        changed.setReview(text(entity, alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_REVIEW)));
-        changed.setTrace(text(entity, alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_TRACE)));
+        changed.setLevel(text(entity, AlarmFieldCodes.LEVEL));
+        changed.setStatus(text(entity, AlarmFieldCodes.HANDLING_STATUS));
+        changed.setContent(text(entity, AlarmFieldCodes.CONTENT));
+        changed.setDevice(text(entity, AlarmFieldCodes.DEVICE));
+        changed.setLocation(text(entity, AlarmFieldCodes.LOCATION));
+        changed.setTriggerValue(text(entity, AlarmFieldCodes.TRIGGER_VALUE));
+        changed.setThreshold(text(entity, AlarmFieldCodes.THRESHOLD));
+        changed.setPoint(text(entity, AlarmFieldCodes.POINT));
+        changed.setReview(text(entity, AlarmFieldCodes.REVIEW_STATUS));
+        changed.setTrace(text(entity, AlarmFieldCodes.HANDLING_TRACE));
         LocalDateTime created = entity.getCreateTime();
         changed.setAtText(created == null ? "" : CLOCK_TEXT.format(created));
         if (changed.getName() == null || changed.getName().isBlank()) {

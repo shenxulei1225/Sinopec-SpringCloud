@@ -142,6 +142,23 @@ class TenantPortalMenuServiceImplTest {
     }
 
     @Test
+    void lineCatalogsSitUnderLineManagement() {
+        List<TenantPortalMenuNode> nodes = TenantPortalMenuServiceImpl.generate(List.of(
+                group("line-management", "管线管理",
+                        page("line-pipeline", "管线"),
+                        page("line-pipe", "管网管理"),
+                        page("line-structure", "管线构筑物"))
+        ));
+        assertEquals(1, nodes.size());
+        assertEquals("管线管理", nodes.get(0).title());
+        assertNull(nodes.get(0).pageCode());
+        assertEquals(List.of("管线", "管网管理", "管线构筑物"),
+                nodes.get(0).children().stream().map(TenantPortalMenuNode::title).toList());
+        assertEquals(List.of("line-pipeline", "line-pipe", "line-structure"),
+                nodes.get(0).children().stream().map(TenantPortalMenuNode::pageCode).toList());
+    }
+
+    @Test
     void workManagementIsItsOwnGroup() {
         List<TenantPortalMenuNode> nodes = TenantPortalMenuServiceImpl.generate(List.of(
                 group("work-management", "作业管理",
@@ -150,11 +167,29 @@ class TenantPortalMenuServiceImplTest {
                         page("work-permit", "作业许可"),
                         page("work-field-record", "现场作业记录"))
         ));
-        assertEquals(1, nodes.size());
+        assertEquals(2, nodes.size());
         assertEquals("作业管理", nodes.get(0).title());
         assertNull(nodes.get(0).pageCode());
-        assertEquals(List.of("人员资质", "外部施工人员", "作业许可", "现场作业记录"),
+        assertEquals(List.of("人员资质", "作业许可", "现场作业记录"),
                 nodes.get(0).children().stream().map(TenantPortalMenuNode::title).toList());
+        assertEquals("人员、资质管理", nodes.get(1).title());
+        assertEquals(List.of("外部施工人员"),
+                nodes.get(1).children().stream().map(TenantPortalMenuNode::title).toList());
+        assertEquals("work-external-worker", nodes.get(1).children().get(0).pageCode());
+    }
+
+    @Test
+    void workApplySitsUnderWorkManagement() {
+        List<TenantPortalMenuNode> nodes = TenantPortalMenuServiceImpl.generate(List.of(
+                group("work-management", "作业管理",
+                        page("work-apply", "作业申请"),
+                        page("work-permit", "作业许可"))
+        ));
+        assertEquals(1, nodes.size());
+        assertEquals("作业管理", nodes.get(0).title());
+        assertEquals(List.of("作业申请", "作业许可"),
+                nodes.get(0).children().stream().map(TenantPortalMenuNode::title).toList());
+        assertEquals("work-apply", nodes.get(0).children().get(0).pageCode());
     }
 
     private static TenantPortalMenuPageGroup group(String code, String name, TenantPortalMenuPage... pages) {

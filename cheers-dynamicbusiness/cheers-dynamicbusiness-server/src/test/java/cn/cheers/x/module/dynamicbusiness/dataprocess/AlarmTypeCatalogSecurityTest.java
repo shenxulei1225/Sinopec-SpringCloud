@@ -32,5 +32,8 @@ class AlarmTypeCatalogSecurityTest {
                 "无线通讯", "广播", "人员识别", "车辆定位", "行为识别"), children);
         assertTrue(nodes.stream().noneMatch(node -> "人员管理".equals(node.name())));
         assertTrue(nodes.stream().noneMatch(node -> "巡检".equals(node.name())));
+        assertTrue(nodes.stream().anyMatch(node ->
+                AlarmTypeCatalog.ANALYSIS.equals(node.code())
+                        && AlarmTypeCatalog.ANALYSIS_NAME.equals(node.name())));
     }
 }

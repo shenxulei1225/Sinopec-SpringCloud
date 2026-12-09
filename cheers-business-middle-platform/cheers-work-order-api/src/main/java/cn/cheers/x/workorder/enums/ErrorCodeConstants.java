@@ -31,5 +31,7 @@ public interface ErrorCodeConstants {
     ErrorCode WORK_ORDER_CLAIM_TEAM_MISSING = new ErrorCode(1_021_001_009, "工单未指定班组，无法认领");
     ErrorCode WORK_ORDER_CLAIM_NOT_MEMBER = new ErrorCode(1_021_001_010, "你不在这个班组里，不能认领");
     ErrorCode WORK_ORDER_ASSIGN_NOT_MEMBER = new ErrorCode(1_021_001_011, "只能指定这个班组里的人");
+    ErrorCode WORK_ORDER_STATUS_ON_CATALOG = new ErrorCode(1_021_001_012, "工单状态已改由工单目录上的业务操作写入");
+    ErrorCode WORK_ORDER_CATALOG_MODEL_UNKNOWN = new ErrorCode(1_021_001_013, "这个业务域还没有对应的工单型号");
 
 }

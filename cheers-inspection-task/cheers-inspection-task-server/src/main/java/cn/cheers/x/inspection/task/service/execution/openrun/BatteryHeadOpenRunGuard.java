@@ -15,13 +15,15 @@ import cn.cheers.x.module.dynamicbusiness.api.entity.EntityRpcApi;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
 import cn.cheers.x.module.dynamicbusiness.api.execution.TaskExecutionSessionApi;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionAppendProcessReqDTO;
-import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionWritebackReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.operation.BusinessOperationRpcApi;
+import cn.cheers.x.module.dynamicbusiness.api.operation.dto.BusinessOperationExecuteReqDTO;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
  * 开跑前做电量检查。不能下发时把比较结果记在这次执行上，并返回给页面的那一句。
  * <p>用户选取消这次执行时，把仍待执行的账记成已取消。先不执行则账保持待执行。
+ * <p>取消待执行走业务操作 cancel_pending，禁止直写 execution_status。
  * <p>不负责下发指令。东古的电量百分比按最长飞行时间匀速换成秒数。这一台空着时读型号默认值。设备上有耗电曲线时仍按曲线取。
  */
 @Service
@@ -29,12 +31,13 @@ public class BatteryHeadOpenRunGuard {
 
     private static final String QUALIFY = "BATTERY";
     private static final String KIND = "电量检查";
-    private static final String CANCELLED = "cancelled";
+    private static final String OP_CANCEL_PENDING = "cancel_pending";
 
     private final GroundStationLiveStatusApi groundStationLiveStatusApi;
     private final DjiCloudAircraftStatusApi aircraftStatusApi;
     private final TaskExecutionSessionApi taskExecutionSessionApi;
     private final EntityRpcApi entityRpcApi;
+    private final BusinessOperationRpcApi businessOperationRpcApi;
     private final EquipmentFlightBudgetQuery equipmentFlightBudgetQuery;
 
     public BatteryHeadOpenRunGuard(
@@ -42,11 +45,13 @@ public class BatteryHeadOpenRunGuard {
             DjiCloudAircraftStatusApi aircraftStatusApi,
             TaskExecutionSessionApi taskExecutionSessionApi,
             EntityRpcApi entityRpcApi,
+            BusinessOperationRpcApi businessOperationRpcApi,
             EquipmentFlightBudgetQuery equipmentFlightBudgetQuery) {
         this.groundStationLiveStatusApi = groundStationLiveStatusApi;
         this.aircraftStatusApi = aircraftStatusApi;
         this.taskExecutionSessionApi = taskExecutionSessionApi;
         this.entityRpcApi = entityRpcApi;
+        this.businessOperationRpcApi = businessOperationRpcApi;
         this.equipmentFlightBudgetQuery = equipmentFlightBudgetQuery;
     }
 
@@ -81,11 +86,11 @@ public class BatteryHeadOpenRunGuard {
         if (!"pending".equalsIgnoreCase(status)) {
             throw ServiceExceptionUtil.invalidParamException("这次执行已经不是待执行，不能再取消");
         }
-        TaskExecutionWritebackReqDTO writeback = new TaskExecutionWritebackReqDTO();
-        writeback.setExecutionRecordId(executionRecordId);
-        writeback.setEntityTypeCode(InspectionTaskStartExecutionServiceImpl.PATROL_RECORD_TYPE);
-        writeback.setExecutionStatus(CANCELLED);
-        CommonResult<Boolean> written = taskExecutionSessionApi.writeback(writeback);
+        BusinessOperationExecuteReqDTO op = new BusinessOperationExecuteReqDTO();
+        op.setEntityTypeCode(InspectionTaskStartExecutionServiceImpl.PATROL_RECORD_TYPE);
+        op.setEntityId(executionRecordId);
+        op.setOperationCode(OP_CANCEL_PENDING);
+        CommonResult<Boolean> written = businessOperationRpcApi.executeInternal(op);
         if (written == null || !written.isSuccess()) {
             throw ServiceExceptionUtil.invalidParamException(
                     written != null && StringUtils.hasText(written.getMsg()) ? written.getMsg() : "取消这次执行失败");

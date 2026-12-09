@@ -33,6 +33,16 @@ public interface PostAssignmentMapper extends BaseMapperX<PostAssignmentDO> {
                 .orderByAsc(PostAssignmentDO::getId));
     }
 
+    /** 这个管理单元在这一天有效的任职。目录必须一致，空目录不会被当成另一本目录。 */
+    default List<PostAssignmentDO> selectActiveListByUnit(String registry, Long unitId, LocalDate day) {
+        return selectList(new LambdaQueryWrapperX<PostAssignmentDO>()
+                .eq(PostAssignmentDO::getManagementUnitRegistry, registry)
+                .eq(PostAssignmentDO::getManagementUnitId, unitId)
+                .and(w -> w.isNull(PostAssignmentDO::getValidFrom).or().le(PostAssignmentDO::getValidFrom, day))
+                .and(w -> w.isNull(PostAssignmentDO::getValidTo).or().ge(PostAssignmentDO::getValidTo, day))
+                .orderByAsc(PostAssignmentDO::getId));
+    }
+
     /** 这个人在这一天有效的任职：起始日期空或不晚于这天，截止日期空或不早于这天（含当天）。 */
     default List<PostAssignmentDO> selectActiveListByUserId(Long userId, LocalDate day) {
         return selectList(new LambdaQueryWrapperX<PostAssignmentDO>()

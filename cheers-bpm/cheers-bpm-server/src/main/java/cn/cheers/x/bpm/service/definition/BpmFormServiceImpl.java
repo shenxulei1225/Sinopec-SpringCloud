@@ -2,6 +2,7 @@ package cn.cheers.x.bpm.service.definition;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.lang.Assert;
+import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.common.pojo.PageResult;
 import cn.cheers.x.framework.common.util.json.JsonUtils;
 import cn.cheers.x.framework.common.util.object.BeanUtils;
@@ -13,6 +14,7 @@ import cn.cheers.x.bpm.enums.ErrorCodeConstants;
 import cn.cheers.x.bpm.service.definition.dto.BpmFormFieldRespDTO;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.*;
@@ -33,6 +35,7 @@ public class BpmFormServiceImpl implements BpmFormService {
 
     @Override
     public Long createForm(BpmFormSaveReqVO createReqVO) {
+        requireFormGroup(createReqVO);
         this.validateFields(createReqVO.getFields());
         // 插入
         BpmFormDO form = BeanUtils.toBean(createReqVO, BpmFormDO.class);
@@ -43,6 +46,7 @@ public class BpmFormServiceImpl implements BpmFormService {
 
     @Override
     public void updateForm(BpmFormSaveReqVO updateReqVO) {
+        requireFormGroup(updateReqVO);
         validateFields(updateReqVO.getFields());
         // 校验存在
         validateFormExists(updateReqVO.getId());
@@ -93,6 +97,15 @@ public class BpmFormServiceImpl implements BpmFormService {
      *
      * @param fields field 数组
      */
+    /** 分组写在这张表上。空着就和别的表混在名单里。 */
+    private void requireFormGroup(BpmFormSaveReqVO reqVO) {
+        String formGroup = reqVO.getFormGroup() == null ? "" : reqVO.getFormGroup().trim();
+        if (!StringUtils.hasText(formGroup)) {
+            throw new ServiceException(400, "请填写分组");
+        }
+        reqVO.setFormGroup(formGroup);
+    }
+
     private void validateFields(List<String> fields) {
         if (true) { // TODO 芋艿：兼容 Vue3 工作流：因为采用了新的表单设计器，所以暂时不校验
             return;

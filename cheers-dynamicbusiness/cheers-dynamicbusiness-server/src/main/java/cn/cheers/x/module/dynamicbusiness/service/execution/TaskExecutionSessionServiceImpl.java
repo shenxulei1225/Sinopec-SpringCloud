@@ -12,6 +12,7 @@ import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionStartRe
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionStartRespDTO;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionStepSnapshotDTO;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionWritebackReqDTO;
+import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityDeleteReqVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityCreateReqVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityRespVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntitySceneQueryRespVO;
@@ -23,12 +24,15 @@ import cn.cheers.x.module.dynamicbusiness.dal.dataobject.model.ModelDO;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.model.ModelMapper;
 import cn.cheers.x.module.dynamicbusiness.enums.entity.EntityQueryScene;
 import cn.cheers.x.module.dynamicbusiness.framework.entitytype.EntityTypeScopeResolver;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.framework.tenant.TenantPhysicalTableNames;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityCacheEvictionService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityService;
 import cn.cheers.x.module.dynamicbusiness.service.inspection.TaskExecutionBootstrapService;
+import cn.cheers.x.module.dynamicbusiness.service.operation.BusinessOperationService;
 import com.alibaba.fastjson2.JSON;
 import jakarta.annotation.Resource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
@@ -48,12 +52,14 @@ import java.util.Set;
  * 重新生成前物理删除还没开始的执行账、步骤和关系行，不留删除标记。
  * 分析步骤写成告警时，另记一条巡检异常记录并挂到这次任务的执行设备上。</p>
  * <p><b>权威</b>：执行记录与步骤实体；过程写在 custom_fields.process_entries，其它过程字段同袋
- * （task_id / pending_execution_id / execution_status / planned_start）。</p>
+ * （task_id / pending_execution_id / execution_status / planned_start）。
+ * execution_status 只走业务操作（cancel_pending / start_run / complete_run / mark_fault / mark_failed）。</p>
  * <p><b>落账类型</b>：请求可以带数据目录编码（例如巡检执行记录这扇门）。
  * 新建、回写、记过程都先换成该目录的底座存储类型，再和型号比对、再写入。
  * 型号挂在底座上，账本行也写底座类型。</p>
  * <p><b>禁止</b>：写域任务表 device* 列；无执行记录时猜任务或设备；用日志冒充已记过程；
- * 站场级执行账缺所属场站时从请求头猜场站；拿目录编码跟型号比对。
+ * 站场级执行账缺所属场站时从请求头猜场站；拿目录编码跟型号比对；
+ * 用 entityService.update 直改 execution_status。
  * 生成多条待执行时，步骤清单只写一次，禁止按计划点再各算一遍、各建一遍。</p>
  */
 @Service
@@ -82,9 +88,11 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
     @Resource
     private PatrolAnalysisAlarmRecorder patrolAnalysisAlarmRecorder;
     @Resource
-    private PendingExecutionPhysicalDeleter pendingExecutionPhysicalDeleter;
-    @Resource
     private EntityCacheEvictionService entityCacheEvictionService;
+    @Resource
+    private BusinessOperationService businessOperationService;
+    @Resource
+    private JdbcTemplate jdbcTemplate;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -116,7 +124,7 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
         if (StringUtils.hasText(req.getPendingRef())) {
             custom.put("pending_execution_id", req.getPendingRef().trim());
         }
-        custom.put("execution_status", STATUS_PENDING);
+        // 待执行由这本目录默认「新建」写成。这里不写 execution_status。
         createReq.setCustomFields(custom);
 
         Long recordId = entityService.create(createReq);
@@ -196,6 +204,9 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void writeback(TaskExecutionWritebackReqDTO req) {
+        String opCatalog = StringUtils.hasText(req.getEntityTypeCode())
+                ? req.getEntityTypeCode().trim()
+                : DEFAULT_RECORD_TYPE;
         String entityTypeCode = resolveRecordType(req.getEntityTypeCode());
         EntityRespVO record = entityService.get(req.getExecutionRecordId(), entityTypeCode);
         if (record == null || record.getId() == null) {
@@ -203,22 +214,12 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
         }
 
         if (StringUtils.hasText(req.getExecutionStatus())) {
-            EntityUpdateReqVO updateReq = new EntityUpdateReqVO();
-            updateReq.setId(record.getId());
-            Map<String, Object> base = copyMap(record.getBaseFields());
-            base.put("entityTypeCode", entityTypeCode);
-            if (record.getModelId() != null) {
-                base.put("modelId", record.getModelId());
+            String operationCode = operationCodeForExecutionStatus(req.getExecutionStatus().trim());
+            businessOperationService.executeInternal(opCatalog, record.getId(), operationCode, Map.of());
+            record = entityService.get(req.getExecutionRecordId(), entityTypeCode);
+            if (record == null || record.getId() == null) {
+                throw new ServiceException(404, "执行记录不存在：" + req.getExecutionRecordId());
             }
-            if (record.getName() != null) {
-                base.put("name", record.getName());
-            }
-            updateReq.setBaseFields(base);
-            Map<String, Object> custom = copyMap(record.getCustomFields());
-            custom.put("execution_status", req.getExecutionStatus().trim());
-            updateReq.setCustomFields(custom);
-            entityService.update(updateReq);
-            record.setCustomFields(custom);
         }
 
         if (CollectionUtils.isEmpty(req.getStepUpdates())) {
@@ -230,9 +231,26 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
     }
 
     /**
-     * 重新生成待执行账时，物理删掉还没开始的旧账。
-     * 步骤有上下级时整棵删掉。关系行和分类挂靠一并删掉，不留删除标记。
-     * 已经开始的不删。
+     * 执行状态目标值 → 业务操作编码。只认现网用过的字符串。
+     */
+    static String operationCodeForExecutionStatus(String status) {
+        if (!StringUtils.hasText(status)) {
+            throw new ServiceException(400, "执行状态不能为空");
+        }
+        return switch (status.trim().toLowerCase()) {
+            case "cancelled" -> "cancel_pending";
+            case "in_progress" -> "start_run";
+            case "completed" -> "complete_run";
+            case "fault" -> "mark_fault";
+            case "failed" -> "mark_failed";
+            default -> throw new ServiceException(400, "不支持的执行状态：" + status);
+        };
+    }
+
+    /**
+     * 重新生成待执行账时，删掉还没开始的旧账。
+     * 走通用删除：只有待执行的账能删、连同全部步骤一起从库里删掉、关系一并清掉，
+     * 都由执行账目录的默认「删除」行配置（V329）。本方法不自己删表。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -240,28 +258,31 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
         if (executionRecordId == null) {
             throw new ServiceException(400, "执行账编号不能为空");
         }
-        EntityRespVO record = entityService.get(executionRecordId, DEFAULT_RECORD_TYPE);
-        if (record == null || record.getId() == null) {
-            throw new ServiceException(404, "执行记录不存在：" + executionRecordId);
+        // 执行账目录的默认「删除」行管：只有待执行的账能删、连同步骤一起删、从库里删掉（V329）
+        EntityDeleteReqVO req = new EntityDeleteReqVO();
+        req.setId(executionRecordId);
+        req.setEntityTypeCode(DEFAULT_RECORD_TYPE);
+        entityService.delete(req);
+    }
+
+    /**
+     * 这条任务上还没开跑的执行账。
+     * 更新任务先删这些，再按这一页的新计划重写。已经开跑的不在这里。
+     * 不读协议对接的名单。
+     */
+    @Override
+    public List<Long> listPendingRecordIds(Long taskId) {
+        if (taskId == null) {
+            return List.of();
         }
-        String status = textOf(record.getCustomFields() == null
-                ? null
-                : record.getCustomFields().get("execution_status"));
-        if (!STATUS_PENDING.equalsIgnoreCase(status)) {
-            throw new ServiceException(400, "这条执行账已经开始，重新生成时不能删除：" + executionRecordId);
-        }
-        Long facilityId = facilityOf(record);
-        List<Long> stepIds = listStepIds(executionRecordId, facilityId);
-        pendingExecutionPhysicalDeleter.delete(executionRecordId, stepIds);
-        entityCacheEvictionService.evictEntityCaches(record.getModelId(), DEFAULT_RECORD_TYPE);
-        ModelDO stepModel = modelMapper.selectByCode(STEP_ENTITY_TYPE);
-        if (stepModel != null && stepModel.getId() != null) {
-            entityCacheEvictionService.evictEntityCaches(stepModel.getId(), STEP_ENTITY_TYPE);
-        }
-        entityCacheEvictionService.evictEntity(executionRecordId);
-        for (Long stepId : stepIds) {
-            entityCacheEvictionService.evictEntity(stepId);
-        }
+        String table = TenantPhysicalTableNames.entityPhysicalTable(DEFAULT_RECORD_TYPE);
+        return jdbcTemplate.query(
+                "SELECT id FROM " + table
+                        + " WHERE deleted = false"
+                        + " AND custom_fields->>'task_id' = ?"
+                        + " AND custom_fields->>'execution_status' = 'pending'",
+                (rs, rowNum) -> rs.getLong("id"),
+                String.valueOf(taskId));
     }
 
     @Override
@@ -518,10 +539,24 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
                 alarmPayload.putAll(stepUpdate.getResultPayload());
             }
             alarmPayload.put("stepCode", stepUpdate.getStepCode());
-            patrolAnalysisAlarmRecorder.record(
+            Long alarmId = patrolAnalysisAlarmRecorder.record(
                     record,
                     ExecutionAccountStepTree.inspectionItemTitle(custom, stepUpdate.getStepCode()),
                     alarmPayload);
+            if (alarmId != null && alarmId > 0) {
+                Map<String, Object> stamped = new LinkedHashMap<>(alarmPayload);
+                stamped.put("alarmId", alarmId);
+                custom.put(
+                        ExecutionAccountStepTree.FIELD_STEP_RESULTS,
+                        ExecutionAccountStepTree.mergeResult(
+                                custom,
+                                stepUpdate.getStepCode(),
+                                stepUpdate.getStatus(),
+                                stamped));
+                updateReq.setCustomFields(custom);
+                entityService.update(updateReq);
+                record.setCustomFields(custom);
+            }
         }
     }
 
@@ -545,62 +580,6 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
         byRecord.setValue(executionRecordId);
         filters.add(byRecord);
         return filters;
-    }
-
-    private static Long facilityOf(EntityRespVO record) {
-        if (record == null || record.getBaseFields() == null) {
-            return null;
-        }
-        return FacilityOwningFieldCodes.extractId(
-                record.getBaseFields().get(FacilityOwningFieldCodes.FIELD_CODE));
-    }
-
-    /** 删账前先收齐旧步骤行编号。新账没有步骤行时这里是空的。 */
-    private List<Long> listStepIds(Long executionRecordId, Long facilityId) {
-        List<Long> ids = new ArrayList<>();
-        int pageNo = 1;
-        final int pageSize = 200;
-        List<FieldFilterReqVO> filters = stepListFilters(executionRecordId, facilityId);
-        while (true) {
-            EntitySceneQueryRespVO resp = entityService.queryEntities(
-                    EntityQueryScene.ENTITIES_BY_MODEL,
-                    "PAGE",
-                    "LIGHT",
-                    null,
-                    STEP_ENTITY_TYPE,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    pageNo,
-                    pageSize,
-                    null,
-                    null,
-                    filters,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                STEP_ENTITY_TYPE);
-            if (resp == null || resp.getPage() == null || CollectionUtils.isEmpty(resp.getPage().getList())) {
-                return ids;
-            }
-            for (EntityRespVO row : resp.getPage().getList()) {
-                if (row != null && row.getId() != null) {
-                    ids.add(row.getId());
-                }
-            }
-            if (resp.getPage().getList().size() < pageSize) {
-                return ids;
-            }
-            pageNo++;
-        }
     }
 
     @Override
@@ -744,7 +723,7 @@ public class TaskExecutionSessionServiceImpl implements TaskExecutionSessionServ
         Map<String, Object> custom = new LinkedHashMap<>();
         custom.put("task_id", taskDefinitionId);
         custom.put("pending_execution_id", pendingRef);
-        custom.put("execution_status", STATUS_PENDING);
+        // 待执行由这本目录默认「新建」写成。这里不写 execution_status。
         custom.put("standard_snapshot", standardSnapshot);
         if (parameterSnapshot != null) {
             custom.put("parameter_snapshot", parameterSnapshot);

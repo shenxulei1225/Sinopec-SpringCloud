@@ -99,6 +99,20 @@ class ProtocolMonitorDownlinkFillerTest {
     }
 
     @Test
+    void reportSwitchStop_omitsCountsWhenPageLeavesThemBlank() {
+        Map<String, Object> packet = new LinkedHashMap<>();
+        packet.put("enable", false);
+        packet.put("frequency", 0);
+        packet.put("total", 0);
+
+        ProtocolMonitorDownlinkFiller.applyReportSwitch(packet, false, null, null);
+
+        assertEquals(false, packet.get("enable"));
+        assertEquals(false, packet.containsKey("frequency"));
+        assertEquals(false, packet.containsKey("total"));
+    }
+
+    @Test
     void streamAddress_writesRtmp() {
         Map<String, Object> packet = new LinkedHashMap<>();
         packet.put("opcode", 500401);

@@ -28,6 +28,8 @@ echo "== standard: categories =="
 run "${SCRIPT_DIR}/05_categories.sql"
 echo "== standard: sample entities =="
 run "${SCRIPT_DIR}/06_sample_standards.sql"
+echo "== standard: work safety standards =="
+run "${SCRIPT_DIR}/08_work_safety_standards.sql"
 echo "== standard: library layout (SINGLE · 分类|实体|详情) =="
 run "${SCRIPT_DIR}/07_library_layout.sql"
 

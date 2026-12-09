@@ -1,5 +1,8 @@
 package cn.cheers.x.module.dynamicbusiness.api.entity;
 
+import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityCategoryMembershipDTO;
+import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityFieldPageReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityModelDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityPageReqDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityWriteReqDTO;
@@ -65,6 +68,27 @@ public interface EntityRpcApi {
     @PostMapping(PREFIX + "/page")
     @Operation(summary = "按实体表条件分页")
     CommonResult<PageResult<EntityRespDTO>> pageEntities(@RequestBody EntityPageReqDTO req);
+
+    /**
+     * 按字段等值分页，和数据页列表同一条查数。每条带完整详情（基础字段和自定义字段两袋）。
+     * 按登录人的数据范围收窄。
+     */
+    @PostMapping(PREFIX + "/page-by-fields")
+    @Operation(summary = "按字段等值分页（完整详情）")
+    CommonResult<PageResult<EntityRespDTO>> pageEntitiesByFields(@RequestBody EntityFieldPageReqDTO req);
+
+    /** 这本目录下的全部型号。没有型号返回空列表；调用方自己决定要不要只认唯一一个。 */
+    @GetMapping(PREFIX + "/models")
+    @Operation(summary = "列出一本目录的型号")
+    CommonResult<List<EntityModelDTO>> listModels(@RequestParam("entityTypeCode") String entityTypeCode);
+
+    /**
+     * 这本目录启用的分类树，以及每条记录归在哪些分类下。根节点（目录本身）不算分类。
+     * 只读，不补归类。调用方按分类树自己决定取哪一个名称、怎么往上汇总。
+     */
+    @GetMapping(PREFIX + "/category-membership")
+    @Operation(summary = "列出一本目录的分类树与记录归类")
+    CommonResult<EntityCategoryMembershipDTO> getEntityCategoryMembership(@RequestParam("entityTypeCode") String entityTypeCode);
 
     @GetMapping(PREFIX + "/deleted-by-code")
     @Operation(summary = "编码是否只剩已删除行")

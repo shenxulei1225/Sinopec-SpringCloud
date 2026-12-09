@@ -1,7 +1,7 @@
 package cn.cheers.x.module.dynamicbusiness.dataprocess;
 
 import cn.cheers.x.framework.common.exception.ServiceException;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

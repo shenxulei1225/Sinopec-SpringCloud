@@ -1,7 +1,7 @@
 package cn.cheers.x.module.dynamicbusiness.service.linkage;
 
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityDO;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.hutool.json.JSONUtil;
 import org.springframework.stereotype.Service;
 

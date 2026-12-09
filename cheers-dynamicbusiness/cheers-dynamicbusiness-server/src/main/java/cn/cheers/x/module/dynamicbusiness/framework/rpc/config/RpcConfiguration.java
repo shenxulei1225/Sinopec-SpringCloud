@@ -1,8 +1,9 @@
 package cn.cheers.x.module.dynamicbusiness.framework.rpc.config;
 
 import cn.cheers.x.alarm.api.AlarmNotifyApi;
-import cn.cheers.x.alarm.api.AlarmTriggerApi;
+import cn.cheers.x.bpm.api.task.BpmProcessInstanceApi;
 import cn.cheers.x.device.protocolgateway.api.DeviceProtocolMissionApi;
+import cn.cheers.x.system.api.notify.NotifyMessageSendApi;
 import org.springframework.cloud.openfeign.EnableFeignClients;
 import org.springframework.context.annotation.Configuration;
 
@@ -13,9 +14,10 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(value = "dynamicbusinessRpcConfiguration", proxyBeanMethods = false)
 @EnableFeignClients(
         clients = {
-                AlarmTriggerApi.class,
                 AlarmNotifyApi.class,
-                DeviceProtocolMissionApi.class
+                DeviceProtocolMissionApi.class,
+                BpmProcessInstanceApi.class,
+                NotifyMessageSendApi.class
         },
         basePackages = {}
 )

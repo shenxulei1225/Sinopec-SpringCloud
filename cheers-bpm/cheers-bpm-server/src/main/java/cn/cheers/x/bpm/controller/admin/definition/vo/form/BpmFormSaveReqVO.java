@@ -17,6 +17,10 @@ public class BpmFormSaveReqVO {
     @NotNull(message = "表单名称不能为空")
     private String name;
 
+    @Schema(description = "表单分组", example = "应急")
+    @NotNull(message = "表单分组不能为空")
+    private String formGroup;
+
     @Schema(description = "表单的配置-JSON 字符串", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotNull(message = "表单的配置不能为空")
     private String conf;

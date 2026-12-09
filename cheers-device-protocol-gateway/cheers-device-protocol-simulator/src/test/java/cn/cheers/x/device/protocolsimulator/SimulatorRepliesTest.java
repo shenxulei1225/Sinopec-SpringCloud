@@ -25,19 +25,22 @@ class SimulatorRepliesTest {
 
         assertEquals(500103, root.path("opcode").asInt());
         assertEquals("dev-1", root.path("deviceId").asText());
-        JsonNode body = root.path("result");
+        JsonNode pack = root.path("result");
+        assertEquals(200501, pack.path("opcode").asInt());
+        assertEquals(2, pack.path("sequence").asInt());
+        assertEquals("222222", pack.path("reportPoint").path("pointId").asText());
+        JsonNode body = pack.path("result");
         assertEquals("222222", body.path("operatePoint").path("pointId").asText());
         assertEquals("31.0383416830", body.path("operatePoint").path("lat").asText());
         assertEquals(1_624_511_261L, body.path("operatePoint").path("optime").asLong());
         assertEquals("80", body.path("operatePoint").path("electric").asText());
         assertEquals(2, body.path("sequence").asInt());
         assertEquals(1_624_511_261L, body.path("time").asLong());
-        assertEquals("no error", body.path("faultReason").asText());
+        assertTrue(body.path("fault").isMissingNode());
+        assertTrue(body.path("faultReason").isMissingNode());
         assertEquals(1, body.path("dataLink").asInt());
         assertEquals("31.0383416830", body.path("lat").asText());
         assertEquals("17.874", body.path("height").asText());
-        assertTrue(body.path("reportPoint").isMissingNode());
-        assertTrue(body.path("result").isMissingNode());
     }
 
     @Test
@@ -51,7 +54,8 @@ class SimulatorRepliesTest {
         assertEquals(200, body.path("code").asInt());
         assertEquals("dev-1", body.path("data").path("deviceId").asText());
         assertEquals("17.874", body.path("data").path("height").asText());
-        assertEquals("no error", body.path("data").path("faultReasion").asText());
+        assertTrue(body.path("data").path("fault").isMissingNode());
+        assertTrue(body.path("data").path("faultReasion").isMissingNode());
         assertEquals(1, body.path("data").path("dataLink").asInt());
     }
 

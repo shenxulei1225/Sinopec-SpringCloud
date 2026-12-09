@@ -3,7 +3,7 @@ package cn.cheers.x.module.dynamicbusiness.service.linkage;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.datapermission.CatalogOwnershipDO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityDO;
 import cn.cheers.x.module.dynamicbusiness.dal.repository.entity.EntityRepository;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.datapermission.CatalogOwnershipQueryService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.relation.EntityRelationService;
 import org.junit.jupiter.api.Test;

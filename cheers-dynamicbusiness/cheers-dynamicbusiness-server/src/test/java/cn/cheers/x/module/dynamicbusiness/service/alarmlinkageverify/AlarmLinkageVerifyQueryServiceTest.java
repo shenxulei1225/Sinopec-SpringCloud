@@ -6,18 +6,18 @@ import cn.cheers.x.module.dynamicbusiness.controller.admin.alarmlinkageverify.vo
 import cn.cheers.x.module.dynamicbusiness.controller.admin.alarmlinkageverify.vo.AlarmLinkageVerifySnapshotRespVO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityDO;
 import cn.cheers.x.module.dynamicbusiness.dal.repository.entity.EntityRepository;
-import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmCatalogEnsure;
 import cn.cheers.x.module.dynamicbusiness.dataprocess.PointRuleSource;
 import cn.cheers.x.module.dynamicbusiness.devicehistory.DeviceCollectionPoint;
 import cn.cheers.x.module.dynamicbusiness.devicehistory.DeviceCollectionPointQuery;
 import cn.cheers.x.module.dynamicbusiness.devicehistory.GatewaySessionWrites;
 import cn.cheers.x.module.dynamicbusiness.service.action.execution.ActionExecutionDO;
 import cn.cheers.x.module.dynamicbusiness.service.action.execution.ActionExecutionMapper;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityRpcFacadeService;
-import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionDO;
-import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionItemDO;
 import cn.cheers.x.module.dynamicbusiness.service.event.PlatformEventOutboxDO;
 import cn.cheers.x.module.dynamicbusiness.service.event.PlatformEventOutboxMapper;
+import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionDO;
+import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionItemDO;
 import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionItemMapper;
 import cn.cheers.x.module.dynamicbusiness.service.linkage.LinkageExecutionMapper;
 import cn.cheers.x.module.dynamicbusiness.service.strategy.PointProcessingRule;
@@ -49,8 +49,6 @@ class AlarmLinkageVerifyQueryServiceTest {
     private EntityRpcFacadeService entityRpcFacadeService;
     @Mock
     private EntityRepository entityRepository;
-    @Mock
-    private AlarmCatalogEnsure alarmCatalogEnsure;
     @Mock
     private LinkageExecutionMapper linkageExecutionMapper;
     @Mock
@@ -96,17 +94,6 @@ class AlarmLinkageVerifyQueryServiceTest {
         EntityDO equipment = new EntityDO();
         equipment.setName("二氧化碳检测仪");
         when(entityRepository.findById(13644L, "equipment")).thenReturn(equipment);
-        stubField("告警设备", "device_code");
-        stubField("处理状态", "FLD-ALM-006");
-        stubField("告警内容", "content_code");
-        stubField("触发值", "trigger_code");
-        stubField("告警阈值", "threshold_code");
-        stubField("告警级别", "level_code");
-        stubField("告警点位", "point_code");
-        stubField("原因", "cause_code");
-        stubField("后果", "consequence_code");
-        stubField("复核状态", "review_code");
-        stubField("处理脉络", "trace_code");
         when(entityRpcFacadeService.list("alarm", null)).thenReturn(List.of(
                 alarm(14L, "13644", "未处理", LocalDateTime.of(2026, 11, 5, 1, 0)),
                 alarm(13L, "999", "未处理", LocalDateTime.of(2026, 11, 5, 2, 0))));
@@ -201,27 +188,23 @@ class AlarmLinkageVerifyQueryServiceTest {
         assertEquals(Boolean.FALSE, snapshot.getOpcUaServerOnline());
     }
 
-    private void stubField(String name, String code) {
-        when(alarmCatalogEnsure.fieldCode(name)).thenReturn(code);
-    }
-
     private static EntityRespDTO alarm(long id, String deviceId, String handling, LocalDateTime updateTime) {
         EntityRespDTO entity = new EntityRespDTO();
         entity.setId(id);
         entity.setUpdateTime(updateTime);
         entity.setBaseFields(Map.of("name", "告警" + id));
         entity.setCustomFields(Map.ofEntries(
-                Map.entry("device_code", deviceId),
-                Map.entry("FLD-ALM-006", handling),
-                Map.entry("content_code", "越限"),
-                Map.entry("trigger_code", "1200"),
-                Map.entry("threshold_code", "1000"),
-                Map.entry("level_code", "重要"),
-                Map.entry("point_code", "F-co2"),
-                Map.entry("cause_code", "浓度高于1000"),
-                Map.entry("consequence_code", "窒息风险"),
-                Map.entry("review_code", "未复核"),
-                Map.entry("trace_code", "关闭。状态改为已处理。")));
+                Map.entry(AlarmFieldCodes.DEVICE, deviceId),
+                Map.entry(AlarmFieldCodes.HANDLING_STATUS, handling),
+                Map.entry(AlarmFieldCodes.CONTENT, "越限"),
+                Map.entry(AlarmFieldCodes.TRIGGER_VALUE, "1200"),
+                Map.entry(AlarmFieldCodes.THRESHOLD, "1000"),
+                Map.entry(AlarmFieldCodes.LEVEL, "重要"),
+                Map.entry(AlarmFieldCodes.POINT, "F-co2"),
+                Map.entry(AlarmFieldCodes.CAUSE, "浓度升高"),
+                Map.entry(AlarmFieldCodes.CONSEQUENCE, "缺氧"),
+                Map.entry(AlarmFieldCodes.REVIEW_STATUS, "未复核"),
+                Map.entry(AlarmFieldCodes.HANDLING_TRACE, "关闭。状态改为已处理。")));
         return entity;
     }
 }

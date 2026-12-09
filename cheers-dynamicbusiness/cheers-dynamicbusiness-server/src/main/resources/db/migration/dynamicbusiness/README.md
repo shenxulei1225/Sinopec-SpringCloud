@@ -226,6 +226,14 @@ PGPASSWORD=Coolhomer psql -h 127.0.0.1 -U postgres -d sinopec -c \
 
 | 日期 | 说明 |
 |------|------|
+| 2026-11-27 | V312–V319：证件/外协与作业管理页面；业务操作表与报修/工单/告警/作业许可操作种子；告警人工 close；平台字段编码；本机已 repair 登记 |
+| 2026-11-27 | V319：告警人工关闭 close（与 signal_close 分开）；本机已 psql 执行 + history 登记 + repair |
+| 2026-11-27 | V320：`dynamic_operation_role_grant` 按业务操作授权；页面 maintain 种子；本机已 psql 执行 + history 登记 + repair（ignoreMigrationPatterns `*:missing`） |
+| 2026-11-27 | V321：巡检任务 `task` 管理状态与执行账 `task_record_patrol`/`task_excution_record` 执行状态业务操作种子 |
+| 2026-11-27 | V322：告警 `mark_handling`（未处理/处理中→处理中）；本机已 psql + history + repair |
+| 2026-11-27 | V324：告警分类 `analysis`（智能分析）给已有 `alarm_root` 的租户；本机已 psql + history + repair |
+| 2026-11-27 | V323：应急事件 `emergency` 业务操作种子（接报/研判/启动/变级/结案/步骤/上报）；本机已 psql + history + repair |
+| 2026-11-27 | V325：共用形状 `patrol_execution`；作业许可 `start_approval` + 批准通知动作；应急启动 `copy_command_org_from_plan`；本机已 psql + history + repair |
 | 2026-11-24 | V304：构筑物专用表增加坐标列 `fld_loc_014`，挂上字段库「坐标」，不回填位置 |
 | 2026-11-03 | V194：联动执行方式选项改成自动执行、人工确认后执行，可空 |
 | 2026-11-03 | V193：事件主题「告警或消除」打开可筛选，告警联动点选时只列出告警和告警消除 |

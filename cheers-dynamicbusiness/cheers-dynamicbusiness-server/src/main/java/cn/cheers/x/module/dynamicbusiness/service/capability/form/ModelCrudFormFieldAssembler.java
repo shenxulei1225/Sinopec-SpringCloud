@@ -602,6 +602,7 @@ public final class ModelCrudFormFieldAssembler {
             case "MODEL_RELATION" -> "model-relation";
             case "REF_MODEL" -> "ref-model";
             case "SERVICE_CALL" -> "service-call";
+            case "IMAGE" -> "image";
             default -> "input";
         };
     }

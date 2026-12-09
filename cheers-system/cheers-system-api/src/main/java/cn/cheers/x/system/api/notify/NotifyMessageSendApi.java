@@ -1,6 +1,8 @@
 package cn.cheers.x.system.api.notify;
 
 import cn.cheers.x.framework.common.pojo.CommonResult;
+import cn.cheers.x.system.api.notify.dto.NotifyDeliveryReqDTO;
+import cn.cheers.x.system.api.notify.dto.NotifyDeliveryRespDTO;
 import cn.cheers.x.system.api.notify.dto.NotifySendSingleToUserReqDTO;
 import cn.cheers.x.system.enums.ApiConstants;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -10,6 +12,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.RequestBody;
+
+import java.util.List;
 
 @FeignClient(name = ApiConstants.NAME) // TODO 芋艿：fallbackFactory =
 @Tag(name = "RPC 服务 - 站内信发送")
@@ -24,5 +28,9 @@ public interface NotifyMessageSendApi {
     @PostMapping(PREFIX + "/send-single-member")
     @Operation(summary = "发送单条站内信给 Member 用户")
     CommonResult<Long> sendSingleMessageToMember(@Valid @RequestBody NotifySendSingleToUserReqDTO reqDTO);
+
+    @PostMapping(PREFIX + "/delivery")
+    @Operation(summary = "查询这场会议的站内信是否已发、是否已读")
+    CommonResult<List<NotifyDeliveryRespDTO>> delivery(@Valid @RequestBody NotifyDeliveryReqDTO reqDTO);
 
 }

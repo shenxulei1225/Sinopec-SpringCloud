@@ -237,6 +237,26 @@ spring:
                 - Path=/admin-api/intelligent-analysis/**
               filters:
                 - RewritePath=/admin-api/intelligent-analysis/v3/api-docs, /v3/api-docs
+            ## emergency-command-server 服务：应急指挥（记录都在动态数据管理）
+            - id: emergency-command-admin-api
+              uri: grayLb://emergency-command-server
+              predicates:
+                - Path=/admin-api/emergency-command/**
+              filters:
+                - RewritePath=/admin-api/emergency-command/v3/api-docs, /v3/api-docs
+            ## meeting-server：视频会议创建，以及应急会议智能体
+            - id: meeting-admin-api
+              uri: grayLb://meeting-server
+              predicates:
+                - Path=/admin-api/meeting/**
+              filters:
+                - RewritePath=/admin-api/meeting/v3/api-docs, /v3/api-docs
+            - id: emergency-meeting-agent-admin-api
+              uri: grayLb://meeting-server
+              predicates:
+                - Path=/admin-api/emergency-meeting-agent/**
+              filters:
+                - RewritePath=/admin-api/emergency-meeting-agent/v3/api-docs, /v3/api-docs
             ## inspection-task-server 服务
             ## - /inspection-task/**：任务 CRUD 等历史前缀
             ## - /inspection/**：绑定 / 编排门面等 Controller（@RequestMapping("/inspection/...")）
@@ -413,6 +433,12 @@ knife4j:
       - name: intelligent-analysis-server
         service-name: intelligent-analysis-server
         url: /admin-api/intelligent-analysis/v3/api-docs
+      - name: emergency-command-server
+        service-name: emergency-command-server
+        url: /admin-api/emergency-command/v3/api-docs
+      - name: meeting-server
+        service-name: meeting-server
+        url: /admin-api/meeting/v3/api-docs
       - name: inspection-task-server
         service-name: inspection-task-server
         url: /admin-api/inspection-task/v3/api-docs

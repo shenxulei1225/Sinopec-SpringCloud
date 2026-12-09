@@ -66,6 +66,11 @@ public class TaskExecutionSessionApiImpl implements TaskExecutionSessionApi {
     }
 
     @Override
+    public CommonResult<List<Long>> listPendingRecordIds(Long taskId) {
+        return success(taskExecutionSessionService.listPendingRecordIds(taskId));
+    }
+
+    @Override
     public CommonResult<TaskExecutionAppendProcessRespDTO> appendProcess(
             TaskExecutionAppendProcessReqDTO req) {
         return success(taskExecutionSessionService.appendProcess(req));

@@ -55,8 +55,7 @@ import jakarta.annotation.Resource;
 import java.util.*;
 import java.util.stream.Collectors;
 import cn.cheers.x.module.dynamicbusiness.service.action.ActionDeletedChildQueryFilter;
-import cn.cheers.x.module.dynamicbusiness.service.action.ActionCreationValidator;
-import cn.cheers.x.module.dynamicbusiness.service.work.CertificateWriteGuard;
+import cn.cheers.x.module.dynamicbusiness.service.operation.DefaultOperationRules;
 import cn.cheers.x.module.dynamicbusiness.service.action.ActionFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.action.CheckItemDeletedActionRemover;
 import cn.cheers.x.module.dynamicbusiness.service.entity.scene.EntitySceneQueryService;
@@ -77,14 +76,14 @@ public class EntityServiceImpl implements EntityService {
      * SOP 受控字段（发布治理口径）。
      *
      * 说明：
-     * - 发布治理相关字段由专用命令维护，通用实体更新入口禁止直接改写；
+     * - 发布状态由业务操作写入。通用保存不能改。业务操作回写可以改这一项。
+     * - 版本号不能用通用保存改。标准文件地址随详情保存写入。
      * - 步骤编排字段 step_tree_json / flow_graph_json 允许在草稿态通过实体更新保存；
      * - 已发布版本若改动步骤，必须走「新建版本/重新发布」动作，避免覆盖已发布版本。
      */
     private static final List<String> SOP_SYSTEM_FIELD_CODES = List.of(
             FlowFieldCodes.VERSION_NO,
-            FlowFieldCodes.PUBLISH_STATUS,
-            FlowFieldCodes.STANDARD_PDF_URL
+            FlowFieldCodes.PUBLISH_STATUS
     );
     @Resource
     private EntityCoreService entityCoreService;
@@ -144,10 +143,9 @@ public class EntityServiceImpl implements EntityService {
     private EntityRefDisplayEnrichService entityRefDisplayEnrichService;
     @Resource
     private ActionDeletedChildQueryFilter actionDeletedChildQueryFilter;
+    /** 默认操作：按目录注册编码查这本目录挂的条件和效果。本类不认识任何具体目录。 */
     @Resource
-    private ActionCreationValidator actionCreationValidator;
-    @Resource
-    private CertificateWriteGuard certificateWriteGuard;
+    private DefaultOperationRules defaultOperationRules;
 
     @Resource
     private CheckItemDeletedActionRemover checkItemDeletedActionRemover;
@@ -276,10 +274,9 @@ public class EntityServiceImpl implements EntityService {
         entityModelRelationSync.stripPersisted(data.getModelId(), data.getCustomFields());
         Map<String, Object> physicalColumns = entityDedicatedColumnService.extractPhysicalValuesAndStrip(
                 data.getEntityTypeCode(), data.getCustomFields());
-        // 动作模型是创建权威。保存前由模型生成执行投影，页面不得另传第二份动作类型。
-        actionCreationValidator.validate(data.getEntityTypeCode(), data.getModelId(), physicalColumns);
-        // 人员资质、外部施工人员和焊接记录在保存时核对。其它目录这里直接返回。
-        certificateWriteGuard.checkOnSave(data.getEntityTypeCode(), data.getModelId(), null, physicalColumns);
+        // 默认「新建」：专用列 + 自定义字段一起交给规则；效果写回时按是否专用列分袋。
+        defaultOperationRules.beforeCreate(data.getEntityTypeCode(), data.getModelId(), physicalColumns,
+                data.getCustomFields(), dedicatedFieldCodes(data.getEntityTypeCode()));
         Long entityId;
         try {
             // 固定列与核心列同 INSERT，避免专用表 NOT NULL 列在「先插后更」时失败
@@ -288,6 +285,8 @@ public class EntityServiceImpl implements EntityService {
             throw translateDataIntegrityError(ex, data.getEntityTypeCode());
         }
         data.setId(entityId);
+        // 默认「新建」配了记录句子时留一行业务操作记录，例如报修的「上报 张三」。
+        defaultOperationRules.afterCreate(data.getEntityTypeCode(), entityId);
         if (fieldValues.containsKey(PayloadMounts.FIELD_CODE)) {
             payloadMountParentSync.sync(
                     data.getEntityTypeCode(), entityId, null, fieldValues.get(PayloadMounts.FIELD_CODE));
@@ -387,16 +386,25 @@ public class EntityServiceImpl implements EntityService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void update(EntityUpdateReqVO reqVO) {
-        doUpdate(reqVO, false);
+        doUpdate(reqVO, false, false);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateIncludingModelChange(EntityUpdateReqVO reqVO) {
-        doUpdate(reqVO, true);
+        doUpdate(reqVO, true, false);
     }
 
-    private void doUpdate(EntityUpdateReqVO reqVO, boolean allowModelIdChange) {
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateByOperation(EntityUpdateReqVO reqVO) {
+        doUpdate(reqVO, false, true);
+    }
+
+    /**
+     * @param byOperation 业务操作已经按自己的配置核对过，并负责推进状态；为 true 时不再走默认「修改」
+     */
+    private void doUpdate(EntityUpdateReqVO reqVO, boolean allowModelIdChange, boolean byOperation) {
         // 1) 读取旧值：用于不存在校验与关系差异计算
         EntityDO oldEntity = entityCoreService.get(reqVO.getId(), EntityFieldMapsSupport.getRequiredEntityTypeCode(reqVO.getBaseFields()));
         if (oldEntity == null) {
@@ -408,7 +416,8 @@ public class EntityServiceImpl implements EntityService {
                 : oldEntity.getEntityTypeCode();
         dataScopeQueryService.assertWritable(dataScopeQueryService.scopeCatalogOf(reqVO.getRegistryCode(), effectiveEntityTypeCode),
                 DataScopeQueryService.UPDATE, reqVO.getId(), reqVO.getBaseFields(), reqVO.getCustomFields());
-        guardSopSystemFieldMutation(reqVO, oldEntity, effectiveEntityTypeCode);
+        guardSopSystemFieldMutation(reqVO, oldEntity, effectiveEntityTypeCode, byOperation);
+        guardPublishedPlanVersion(oldEntity, effectiveEntityTypeCode, byOperation);
 
         Long requestedModelId = EntityFieldMapsSupport.getModelId(reqVO.getBaseFields());
         if (!allowModelIdChange
@@ -436,15 +445,17 @@ public class EntityServiceImpl implements EntityService {
         Map<String, Object> physicalColumns = entityDedicatedColumnService.extractPhysicalValuesAndStrip(
                 data.getEntityTypeCode() != null ? data.getEntityTypeCode() : oldEntity.getEntityTypeCode(),
                 data.getCustomFields());
-        if (allowModelIdChange
+        boolean modelChanged = allowModelIdChange
                 && requestedModelId != null
-                && !Objects.equals(requestedModelId, oldEntity.getModelId())) {
-            // 动作模型变更必须同步重算执行投影。禁止只换 model_id，留下旧 action_domain。
-            actionCreationValidator.validate(effectiveEntityTypeCode, requestedModelId, physicalColumns);
+                && !Objects.equals(requestedModelId, oldEntity.getModelId());
+        // 默认「修改」：业务操作自己的写入不走这里，状态字段由它按配置推进。
+        // 其它修改要过这本目录挂的条件和效果，并且不能改由业务操作管的状态字段。
+        if (!byOperation) {
+            Long ruleModelId = data.getModelId() != null ? data.getModelId() : oldEntity.getModelId();
+            String ruleType = data.getEntityTypeCode() != null ? data.getEntityTypeCode() : oldEntity.getEntityTypeCode();
+            defaultOperationRules.beforeUpdate(effectiveEntityTypeCode, ruleModelId, reqVO.getId(),
+                    modelChanged, physicalColumns, data.getCustomFields(), dedicatedFieldCodes(ruleType));
         }
-        // 更新也核对证书和焊工。不只在更换型号时核对。
-        Long certificateModelId = data.getModelId() != null ? data.getModelId() : oldEntity.getModelId();
-        certificateWriteGuard.checkOnSave(effectiveEntityTypeCode, certificateModelId, reqVO.getId(), physicalColumns);
         try {
             entityCoreService.update(data);
             if (data.getId() == null) {
@@ -502,6 +513,16 @@ public class EntityServiceImpl implements EntityService {
                 changedFields,
                 data);
         scheduleGeneratedTaskUpdateHint(data, oldFieldValues, fieldValues, reqVO);
+    }
+
+    /** 本目录专用表固定列的字段编码，供默认操作把效果写回分到 physical / custom。 */
+    private Set<String> dedicatedFieldCodes(String entityTypeCode) {
+        if (!StringUtils.hasText(entityTypeCode)) {
+            return Set.of();
+        }
+        return entityDedicatedColumnService.listEnabledPhysicalFields(entityTypeCode.trim()).stream()
+                .map(EntityDedicatedColumnService.PhysicalFieldSpec::fieldCode)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     /**
@@ -586,7 +607,8 @@ public class EntityServiceImpl implements EntityService {
     private void guardSopSystemFieldMutation(
             EntityUpdateReqVO reqVO,
             EntityDO oldEntity,
-            String entityTypeCode) {
+            String entityTypeCode,
+            boolean byOperation) {
         if (!FlowFieldCodes.ENTITY_TYPE_CODE.equalsIgnoreCase(entityTypeCode == null ? "" : entityTypeCode.trim())) {
             return;
         }
@@ -598,6 +620,10 @@ public class EntityServiceImpl implements EntityService {
 
         List<String> changedLockedFields = new ArrayList<>();
         for (String fieldCode : SOP_SYSTEM_FIELD_CODES) {
+            // 发布状态只由业务操作改。普通保存仍拒绝。
+            if (byOperation && FlowFieldCodes.PUBLISH_STATUS.equals(fieldCode)) {
+                continue;
+            }
             // 系统字段不允许出现在 custom 桶（避免绕过 base 校验）
             if (reqCustom.containsKey(fieldCode)) {
                 changedLockedFields.add(fieldCode);
@@ -619,6 +645,25 @@ public class EntityServiceImpl implements EntityService {
                             + String.join("、", changedLockedFields));
         }
         guardSopPublishedStepMutation(reqBase, oldFieldValues);
+    }
+
+    /**
+     * 已发布的预案版本正在被事件执行。
+     * 通用保存不能覆盖这一版。另存版本和发布、撤回走版本命令与业务操作，不走这里。
+     */
+    private void guardPublishedPlanVersion(EntityDO oldEntity, String entityTypeCode, boolean byOperation) {
+        if (byOperation || oldEntity == null || oldEntity.getId() == null) {
+            return;
+        }
+        if (!"emergentcy_plan".equalsIgnoreCase(entityTypeCode == null ? "" : entityTypeCode.trim())) {
+            return;
+        }
+        Map<String, Object> stored = new LinkedHashMap<>();
+        entityDedicatedColumnService.mergePhysicalColumnsIntoBaseFields(oldEntity, stored);
+        Object status = stored.get("publish_status");
+        if (status != null && "PUBLISHED".equalsIgnoreCase(String.valueOf(status).trim())) {
+            throw new ServiceException(400, "这一版已经发布。请另存为一个新版本后再改。");
+        }
     }
 
     /**
@@ -686,7 +731,12 @@ public class EntityServiceImpl implements EntityService {
     }
 
     /**
-     * 删除实体（删除前约束校验 + 关系清理 + 本体删除 + 缓存/事件处理）。
+     * 用户在数据页删一条记录（删除前约束校验 + 关系清理 + 本体删除 + 缓存/事件处理）。
+     *
+     * 目录挂了默认「删除」行时，按行上的配置删：
+     * - 删除方式为物理删除 → 这一行从库里删掉，指向它的关系一并清掉；否则打删除标记。
+     * - 「连同下级记录一起删除」→ 先按同一删除方式删掉登记的下级记录，再删这一条。
+     * 下级删完后才核对「别的数据的引用字段还指着它」，因为下级记录本身就指着它。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -699,33 +749,66 @@ public class EntityServiceImpl implements EntityService {
         alarmFacilityNotice.schedule(reqVO.getEntityTypeCode(), java.util.List.of(reqVO.getId()));
         dataScopeQueryService.assertWritable(dataScopeQueryService.scopeCatalogOf(reqVO.getRegistryCode(), reqVO.getEntityTypeCode()),
                 DataScopeQueryService.DELETE, reqVO.getId(), null, null);
-        // 被别的数据的引用字段指着就不能删，强制删除也不行
-        entityInboundRefDeleteGuard.assertNotReferenced(reqVO.getEntityTypeCode(), reqVO.getId());
 
         // 非强制删除时，做最小化保护：存在子实体则拒绝删除
         if (!Boolean.TRUE.equals(reqVO.getForceDelete())
                 && entityCoreService.existsByParentId(reqVO.getId(), reqVO.getEntityTypeCode())) {
             throw new ServiceException(400, "存在子实体，无法删除。请先删除子实体或使用强制删除");
         }
+        // 默认「删除」可选行：有配置才核对条件、定删除方式和下级记录；没有行就打删除标记。
+        DefaultOperationRules.DeletePlan plan = defaultOperationRules.beforeDelete(
+                reqVO.getEntityTypeCode(), existingEntity.getModelId(), reqVO.getId());
+        plan.children().forEach((catalog, ids) -> ids.forEach(id -> deleteChildRecord(catalog, id, plan.physical())));
+        // 被别的数据的引用字段指着就不能删，强制删除也不行
+        entityInboundRefDeleteGuard.assertNotReferenced(reqVO.getEntityTypeCode(), reqVO.getId());
         removeActionFromCheckItems(existingEntity, reqVO.getEntityTypeCode());
 
+        // 物理删除时指向它的关系必须一起清掉，否则关系指向一条已不存在的记录
+        boolean clearInbound = plan.physical() || Boolean.TRUE.equals(reqVO.getForceDelete());
         // 分类即实体：删实体 → 断 link → 删分类节点（与从分类侧删除语义对齐）
         CategoryEntityLinkDO boundLink = categoryEntityLinkService.getLinkByEntityIdAndEntityTypeCode(
                 reqVO.getId(), reqVO.getEntityTypeCode());
         if (boundLink != null && boundLink.getCategoryId() != null) {
-            deleteCategoryBoundEntity(existingEntity, reqVO, boundLink);
+            deleteCategoryBoundEntity(existingEntity, reqVO, boundLink, plan.physical(), clearInbound);
+            defaultOperationRules.afterDelete(reqVO.getEntityTypeCode(), reqVO.getId());
             return;
         }
 
         // 2) 先清理关系（含自身发出的 REF），再删本体，避免关系悬挂
-        boolean clearInbound = Boolean.TRUE.equals(reqVO.getForceDelete());
         cleanupAssociationsOnEntityDelete(reqVO.getId(), reqVO.getEntityTypeCode(), clearInbound);
-        entityCoreService.delete(reqVO.getId(), reqVO.getEntityTypeCode());
+        deleteEntityRow(reqVO.getId(), reqVO.getEntityTypeCode(), plan.physical());
 
         // 3) 写后副作用：缓存失效 + 删除事件
         entityCacheEvictionService.evictEntityCaches(existingEntity.getModelId(), reqVO.getEntityTypeCode());
         entityCacheEvictionService.evictEntity(reqVO.getId());
         entityLifecycleEventPublisher.publishEntityDeletedEvent(existingEntity.getModelId(), reqVO.getId(), reqVO.getEntityTypeCode());
+        defaultOperationRules.afterDelete(reqVO.getEntityTypeCode(), reqVO.getId());
+    }
+
+    /**
+     * 删掉上级记录登记的一条下级记录：清掉它的全部关系，再按上级的删除方式删本体。
+     * 下级记录随上级一起删，不再单独走下级目录的默认「删除」行，也不核对互相之间的引用字段。
+     * 已经不在的下级记录跳过。
+     */
+    private void deleteChildRecord(String catalog, Long id, boolean physical) {
+        EntityDO child = entityCoreService.get(id, catalog);
+        if (child == null) {
+            return;
+        }
+        cleanupAssociationsOnEntityDelete(id, catalog, true);
+        deleteEntityRow(id, catalog, physical);
+        entityCacheEvictionService.evictEntityCaches(child.getModelId(), catalog);
+        entityCacheEvictionService.evictEntity(id);
+        entityLifecycleEventPublisher.publishEntityDeletedEvent(child.getModelId(), id, catalog);
+    }
+
+    /** 物理删除时从库里删掉这一行，否则打删除标记。 */
+    private void deleteEntityRow(Long id, String entityTypeCode, boolean physical) {
+        if (physical) {
+            entityCoreService.physicalDelete(id, entityTypeCode);
+        } else {
+            entityCoreService.delete(id, entityTypeCode);
+        }
     }
 
     @Override
@@ -769,15 +852,13 @@ public class EntityServiceImpl implements EntityService {
      * 简单分类若误有 link，直接报错。
      */
     private void deleteCategoryBoundEntity(EntityDO existingEntity, EntityDeleteReqVO reqVO,
-                                         CategoryEntityLinkDO boundLink) {
+                                         CategoryEntityLinkDO boundLink, boolean physical, boolean clearInbound) {
         CategoryDO category = categoryMapper.selectById(boundLink.getCategoryId());
         if (category == null) {
             throw new ServiceException(400, "分类即实体绑定的分类不存在，拒绝删除以免留下脏数据");
         }
-        boolean clearInbound = Boolean.TRUE.equals(reqVO.getForceDelete());
-        removeActionFromCheckItems(existingEntity, reqVO.getEntityTypeCode());
         cleanupAssociationsOnEntityDelete(reqVO.getId(), reqVO.getEntityTypeCode(), clearInbound);
-        entityCoreService.delete(reqVO.getId(), reqVO.getEntityTypeCode());
+        deleteEntityRow(reqVO.getId(), reqVO.getEntityTypeCode(), physical);
         categoryEntityLinkService.unlinkCategoryEntity(boundLink.getCategoryId());
         categoryService.deleteCategoryNodeAfterEntityRemoved(
                 boundLink.getCategoryId(), category.getCategoryTypeCode());

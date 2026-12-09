@@ -33,7 +33,7 @@ public class SimulatorReplies {
     /**
      * 机器人这一拍自己发出的心跳。时间用秒。
      * 无人机返回 null，调用方不写连接。
-     * 平台收到后只记账，不会再打回来。
+     * 平台按心跳规范回一包，消息编号不变。机器人把回包再发来时，平台不再回。
      */
     public String heartbeat(long nowMillis) {
         if (!robot()) {
@@ -98,10 +98,11 @@ public class SimulatorReplies {
     }
 
     /**
-     * 定时状态。外层对象是 result。
-     * 操作点按字段说明写在 result.operatePoint，纬度、经度、高度、点位、操作时间、电压都要有。
-     * 设备现在的位置、电量、状态码写在 result 上。回放只读这一层，不读操作点。
-     * 不负责：再套一层 200501，或把状态写进 reportPoint。
+     * 定时状态。外层 opcode 是 500103。外层 result 是结果包，里面的 opcode 是 200501。
+     * 上报点写在 result.reportPoint。状态正文写在 result.result。
+     * 操作点写在 result.result.operatePoint。设备现在的位置、电量、状态码写在 result.result。
+     * 没有故障时不写故障码和故障原因。
+     * 不负责：把状态正文直接铺在外层 result 上。
      */
     public String timedStatus(String reportedDeviceId, int sequence, long nowMillis) {
         long seconds = nowMillis / 1000L;
@@ -109,7 +110,18 @@ public class SimulatorReplies {
         root.put("opcode", 500103);
         root.put("msgId", String.valueOf(nowMillis));
         root.put("deviceId", reportedDeviceId);
-        ObjectNode body = root.putObject("result");
+        ObjectNode pack = root.putObject("result");
+        pack.put("opcode", 200501);
+        pack.put("sequence", sequence);
+        pack.put("deviceId", reportedDeviceId);
+        ObjectNode report = pack.putObject("reportPoint");
+        report.put("reportTime", seconds);
+        report.put("pointId", "222222");
+        report.put("lng", "121.2668456836");
+        report.put("lat", "31.0383416830");
+        report.put("height", "17.874");
+        report.put("electric", "80");
+        ObjectNode body = pack.putObject("result");
         ObjectNode operate = body.putObject("operatePoint");
         operate.put("lat", "31.0383416830");
         operate.put("lng", "121.2668456836");
@@ -121,8 +133,6 @@ public class SimulatorReplies {
         body.put("sequence", sequence);
         body.put("time", seconds);
         body.put("status", 400101);
-        body.put("fault", 100000);
-        body.put("faultReason", "no error");
         body.put("dataLink", 1);
         body.put("electricity", "80");
         body.put("lat", "31.0383416830");
@@ -212,9 +222,7 @@ public class SimulatorReplies {
         data.put("deviceId", deviceId);
         data.put("time", nowMillis);
         data.put("status", 400101);
-        data.put("fault", 100000);
-        // 故障码 100000 是设备正常。原因和数据链路按点名样例补上：1 表示链路已连接。
-        data.put("faultReasion", "no error");
+        // 没有故障时不写故障码和故障原因。数据链路 1 表示已连接。
         data.put("dataLink", 1);
         data.put("electricity", "82.9");
         data.put("lat", "31.0383416830");

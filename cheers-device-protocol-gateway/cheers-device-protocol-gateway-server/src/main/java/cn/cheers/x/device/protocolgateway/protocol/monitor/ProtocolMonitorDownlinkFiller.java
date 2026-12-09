@@ -40,7 +40,8 @@ public final class ProtocolMonitorDownlinkFiller {
 
     /**
      * 按页面选定的开关、频率和重复次数填写定时上报。空包没有开关时不能发。
-     * 启动时频率必须大于 0，重复次数必须是正整数或 -1。页面填了的数直接写入，不保留空包里的 0。
+     * 页面没填频率或次数时，从包里去掉这两格。填了的数要是大于 0 的秒数，次数是正整数或 -1。
+     * 这两格什么时候必填，不在这里判断。下发前按字段说明上的条件核。
      */
     public static void applyReportSwitch(
             Map<String, Object> packet, boolean enable, Integer frequency, Integer total) {
@@ -52,9 +53,6 @@ public final class ProtocolMonitorDownlinkFiller {
         }
         if (total != null && (total == 0 || total < -1)) {
             throw new IllegalArgumentException("重复次数要填正整数，-1 表示不限次数");
-        }
-        if (enable && (frequency == null || total == null)) {
-            throw new IllegalArgumentException("启动定时上报要填写频率和重复次数");
         }
         packet.put("enable", enable);
         writeCount(packet, "frequency", frequency);
@@ -137,7 +135,11 @@ public final class ProtocolMonitorDownlinkFiller {
     }
 
     private static void writeCount(Map<String, Object> packet, String key, Integer value) {
-        if (value == null || !packet.containsKey(key)) {
+        if (packet == null || !packet.containsKey(key)) {
+            return;
+        }
+        if (value == null) {
+            packet.remove(key);
             return;
         }
         packet.put(key, value);

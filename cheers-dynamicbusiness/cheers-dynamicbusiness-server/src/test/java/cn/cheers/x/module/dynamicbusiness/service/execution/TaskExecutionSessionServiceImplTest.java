@@ -3,6 +3,7 @@ package cn.cheers.x.module.dynamicbusiness.service.execution;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionMarkProcessReqDTO;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionStartBatchReqDTO;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionStartReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionWritebackReqDTO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityCreateReqVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityRespVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityUpdateReqVO;
@@ -11,9 +12,10 @@ import cn.cheers.x.module.dynamicbusiness.controller.admin.inspection.vo.TaskExe
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.model.ModelDO;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.model.ModelMapper;
 import cn.cheers.x.module.dynamicbusiness.framework.entitytype.EntityTypeScopeResolver;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityService;
 import cn.cheers.x.module.dynamicbusiness.service.inspection.TaskExecutionBootstrapService;
+import cn.cheers.x.module.dynamicbusiness.service.operation.BusinessOperationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -25,6 +27,9 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
@@ -39,6 +44,7 @@ class TaskExecutionSessionServiceImplTest {
     private ModelMapper modelMapper;
     private TaskExecutionBootstrapService bootstrapService;
     private EntityTypeScopeResolver entityTypeScopeResolver;
+    private BusinessOperationService businessOperationService;
     private TaskExecutionSessionServiceImpl service;
 
     @BeforeEach
@@ -47,6 +53,7 @@ class TaskExecutionSessionServiceImplTest {
         modelMapper = mock(ModelMapper.class);
         bootstrapService = mock(TaskExecutionBootstrapService.class);
         entityTypeScopeResolver = mock(EntityTypeScopeResolver.class);
+        businessOperationService = mock(BusinessOperationService.class);
         when(entityTypeScopeResolver.resolveStorageEntityTypeCode("task_record_patrol"))
                 .thenReturn("task_excution_record");
         service = new TaskExecutionSessionServiceImpl();
@@ -54,6 +61,35 @@ class TaskExecutionSessionServiceImplTest {
         ReflectionTestUtils.setField(service, "modelMapper", modelMapper);
         ReflectionTestUtils.setField(service, "taskExecutionBootstrapService", bootstrapService);
         ReflectionTestUtils.setField(service, "entityTypeScopeResolver", entityTypeScopeResolver);
+        ReflectionTestUtils.setField(service, "businessOperationService", businessOperationService);
+    }
+
+    @Test
+    void writeback_routesExecutionStatusThroughBusinessOperation() {
+        EntityRespVO record = new EntityRespVO();
+        record.setId(77L);
+        record.setCustomFields(new LinkedHashMap<>(Map.of("execution_status", "pending")));
+        when(entityService.get(77L, "task_excution_record")).thenReturn(record);
+
+        TaskExecutionWritebackReqDTO req = new TaskExecutionWritebackReqDTO();
+        req.setExecutionRecordId(77L);
+        req.setEntityTypeCode("task_record_patrol");
+        req.setExecutionStatus("cancelled");
+
+        service.writeback(req);
+
+        verify(businessOperationService).executeInternal(
+                eq("task_record_patrol"), eq(77L), eq("cancel_pending"), anyMap());
+        verify(entityService, never()).update(any());
+        verify(entityService, never()).updateByOperation(any());
+    }
+
+    @Test
+    void operationCodeForExecutionStatus_mapsKnownValues() {
+        assertEquals("start_run", TaskExecutionSessionServiceImpl.operationCodeForExecutionStatus("in_progress"));
+        assertEquals("complete_run", TaskExecutionSessionServiceImpl.operationCodeForExecutionStatus("completed"));
+        assertEquals("mark_fault", TaskExecutionSessionServiceImpl.operationCodeForExecutionStatus("fault"));
+        assertEquals("mark_failed", TaskExecutionSessionServiceImpl.operationCodeForExecutionStatus("failed"));
     }
 
     @Test

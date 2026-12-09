@@ -126,6 +126,15 @@ ENTITY_REF("ENTITY_REF", "引用数据", true),
      */
     REF_MODEL("REF_MODEL", "引用型号字段", false),
 
+    /**
+     * 选择型号。
+     *
+     * <p>记录上的一格，选的是某个目录里的一个型号，存型号编号。
+     * 字段 options 写明从哪本目录选。不是 {@link #REF_MODEL}（读型号上某个字段的值），
+     * 也不是 {@link #MODEL_RELATION}（写型号和型号之间的关系）。</p>
+     */
+    MODEL_SELECT("MODEL_SELECT", "选择型号", false),
+
 /**
  * 引用数据（多选）
  *
@@ -148,6 +157,11 @@ BATCH_ENTITY_REF("BATCH_ENTITY_REF", "引用数据(批量)", true),
  * 读写实体上级编号/树路径并同步分类树。用户手建引用一律用 {@link #ENTITY_REF}。</p>
  */
 ENTITY_SELF_REF("ENTITY_SELF_REF", "系统组织上级", true),
+
+    /**
+     * 图片。表单、详情和引用表都用照片控件，不按字段名另选控件。
+     */
+    IMAGE("IMAGE", "图片", false),
 
     /**
      * 系统引用类型（固定列字段使用）

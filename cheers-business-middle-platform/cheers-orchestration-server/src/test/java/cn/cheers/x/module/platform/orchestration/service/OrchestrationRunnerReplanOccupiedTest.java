@@ -33,7 +33,7 @@ import cn.cheers.x.module.platform.runtime.api.dto.RuntimePersistReqDTO;
 import cn.cheers.x.module.platform.runtime.api.dto.RuntimeSlotReleaseReqDTO;
 import cn.cheers.x.module.platform.runtime.enums.RuntimeSlotReleaseMode;
 import cn.cheers.x.module.platform.scheduling.engine.SchedulingEngine;
-import cn.cheers.x.workorder.api.WorkOrderApi;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.WorkOrderCatalogWriteRpcApi;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -76,7 +76,7 @@ class OrchestrationRunnerReplanOccupiedTest {
     @Mock private PolicyResolveApi policyResolveApi;
     @Mock private ProcessCapabilityBindingApi processCapabilityBindingApi;
     @Mock private MappingProfileApi mappingProfileApi;
-    @Mock private WorkOrderApi workOrderApi;
+    @Mock private WorkOrderCatalogWriteRpcApi workOrderCatalogWriteRpcApi;
     @Mock private MaintenanceApi maintenanceApi;
     @Mock private PatrolOrchestrationApi patrolOrchestrationApi;
     @Mock private RoutePlanApi routePlanApi;
@@ -99,7 +99,7 @@ class OrchestrationRunnerReplanOccupiedTest {
         ReflectionTestUtils.setField(runner, "policyResolveApi", policyResolveApi);
         ReflectionTestUtils.setField(runner, "processCapabilityBindingApi", processCapabilityBindingApi);
         ReflectionTestUtils.setField(runner, "mappingProfileApi", mappingProfileApi);
-        ReflectionTestUtils.setField(runner, "workOrderApi", workOrderApi);
+        ReflectionTestUtils.setField(runner, "workOrderCatalogWriteRpcApi", workOrderCatalogWriteRpcApi);
         ReflectionTestUtils.setField(runner, "maintenanceApi", maintenanceApi);
         ReflectionTestUtils.setField(runner, "templateRegistry", new OrchestrationTemplateRegistry());
         ReflectionTestUtils.setField(runner, "phaseHandlerRegistry",

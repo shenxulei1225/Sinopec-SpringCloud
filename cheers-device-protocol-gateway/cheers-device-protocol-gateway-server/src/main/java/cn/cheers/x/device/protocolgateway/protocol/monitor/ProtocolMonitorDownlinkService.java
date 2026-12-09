@@ -6,7 +6,10 @@ import cn.cheers.x.device.protocolgateway.api.mission.DeviceMissionPlan;
 import cn.cheers.x.device.protocolgateway.api.mission.DispatchAction;
 import cn.cheers.x.device.protocolgateway.api.opcode.TransportOpcode;
 import cn.cheers.x.device.protocolgateway.api.protocol.ProtocolCodes;
+import cn.cheers.x.device.protocolgateway.datacollection.CatalogLookup;
 import cn.cheers.x.device.protocolgateway.datacollection.DeviceRegistrationLookup;
+import cn.cheers.x.device.protocolgateway.datacollection.FieldDescriptionQualifier;
+import cn.cheers.x.device.protocolgateway.datacollection.ProtocolInstructionCatalog;
 import cn.cheers.x.device.protocolgateway.protocol.envelope.EnvelopeJsonCodec;
 import cn.cheers.x.device.protocolgateway.protocol.exchange.RunningTaskExchangeRecorder;
 import cn.cheers.x.device.protocolgateway.service.MissionDownlink;
@@ -18,7 +21,7 @@ import cn.cheers.x.inspection.task.api.dto.PatrolGeneratedTaskActionDTO;
 import cn.cheers.x.inspection.task.api.dto.PatrolGeneratedTaskDownlinkDTO;
 import cn.cheers.x.inspection.task.api.dto.PatrolGeneratedTaskOptionDTO;
 import cn.cheers.x.inspection.task.api.dto.TaskExchangeTranscriptReqDTO;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -28,12 +31,11 @@ import java.util.UUID;
 
 /**
  * 监控页模拟下发：按这台设备已登记的默认协议取出下发空包，经现有连接写出。
- * <p>负责：按设备登记的协议列出下发指令，读到就返回。巡检指令包写出生成时记下的那一份。启动、终止、取包、删包改用这台设备已生成执行记录的编号。启动包的模板编号默认用这条任务指令包上记下的编号；页面另填时写入这次下发包。其余指令只补空包里已有且还空着的设备编号、消息编号。定时上报再按页面选定的开关、频率和重复次数填写。启动推流只写请求里带来的推流地址。写出后立刻返回，不等同号答卷。答卷随后出现在这台的报文窗口。
+ * <p>负责：按设备登记的协议列出下发指令，读到就返回。巡检指令包写出生成时记下的那一份。启动、终止、取包、删包改用这台设备已生成执行记录的编号。启动包的模板编号默认用这条任务指令包上记下的编号；页面另填时写入这次下发包。其余指令只补空包里已有且还空着的设备编号、消息编号。定时上报再按页面选定的开关、频率和重复次数填写。频率和次数是否必填，读这条指令字段说明上的条件。启动推流只写请求里带来的推流地址。写出后立刻返回，不等同号答卷。答卷随后出现在这台的报文窗口。
  * <p>不负责：另开一条设备连接；在这里自己编包内序号。序号由指令翻译按动作清单从 0 递增，单独发出的指令也占一个号。字段说明不要求必填、这次没有值的项，写进下发说明。
  * <p>禁止：设备没登记默认协议时挑一份说明书；读指令列表时再查执行账；启动推流没带地址时再查执行账；任务指令再填协议样例编号；把执行记录编号写进启动包的模板编号；把大疆指令改从地面站连接发出；设备离线仍组包或调用巡检。
  */
 @Service
-@RequiredArgsConstructor
 public class ProtocolMonitorDownlinkService {
 
     /** 页面上设备离线时下发按钮停用，接口再拦一次，两处用同一句。 */
@@ -46,6 +48,47 @@ public class ProtocolMonitorDownlinkService {
     private final RunningTaskExchangeRecorder runningTaskExchangeRecorder;
     private final InspectionDeviceUplinkApi inspectionDeviceUplinkApi;
     private final MissionTranslationService missionTranslationService;
+    private final ProtocolInstructionCatalog instructionCatalog;
+
+    /** 测试不带说明书目录。条件必填这时不核。 */
+    public ProtocolMonitorDownlinkService(
+            DeviceRegistrationLookup registrationLookup,
+            ProtocolMonitorDownlinkCatalog catalog,
+            EnvelopeJsonCodec envelopeJsonCodec,
+            DeviceTransport deviceTransport,
+            RunningTaskExchangeRecorder runningTaskExchangeRecorder,
+            InspectionDeviceUplinkApi inspectionDeviceUplinkApi,
+            MissionTranslationService missionTranslationService) {
+        this(
+                registrationLookup,
+                catalog,
+                envelopeJsonCodec,
+                deviceTransport,
+                runningTaskExchangeRecorder,
+                inspectionDeviceUplinkApi,
+                missionTranslationService,
+                null);
+    }
+
+    @Autowired
+    public ProtocolMonitorDownlinkService(
+            DeviceRegistrationLookup registrationLookup,
+            ProtocolMonitorDownlinkCatalog catalog,
+            EnvelopeJsonCodec envelopeJsonCodec,
+            DeviceTransport deviceTransport,
+            RunningTaskExchangeRecorder runningTaskExchangeRecorder,
+            InspectionDeviceUplinkApi inspectionDeviceUplinkApi,
+            MissionTranslationService missionTranslationService,
+            ProtocolInstructionCatalog instructionCatalog) {
+        this.registrationLookup = registrationLookup;
+        this.catalog = catalog;
+        this.envelopeJsonCodec = envelopeJsonCodec;
+        this.deviceTransport = deviceTransport;
+        this.runningTaskExchangeRecorder = runningTaskExchangeRecorder;
+        this.inspectionDeviceUplinkApi = inspectionDeviceUplinkApi;
+        this.missionTranslationService = missionTranslationService;
+        this.instructionCatalog = instructionCatalog;
+    }
 
     /**
      * 这台设备登记的协议，以及这份协议里的下发指令。
@@ -160,6 +203,7 @@ public class ProtocolMonitorDownlinkService {
         if (opcode == TransportOpcode.STREAM_START.code()) {
             ProtocolMonitorDownlinkFiller.applyStreamAddress(packet, streamUrl);
         }
+        rejectConditionalRequired(registration.protocol(), opcode, packet);
         Object writtenMsgId = packet.get("msgId");
         if (!(writtenMsgId instanceof String text) || text.isBlank()) {
             throw new IllegalArgumentException("这条指令空包没有消息编号，无法下发");
@@ -379,6 +423,25 @@ public class ProtocolMonitorDownlinkService {
             return "不限次数";
         }
         return "共 " + total + " 次";
+    }
+
+    /**
+     * 字段说明上写了条件必填时，对照这份已经填好的包。条件没对上，空着可以发。对上了还空着，就停。
+     * 没有说明书目录，或这份协议对不上这一条，不在这里另拦。
+     */
+    private void rejectConditionalRequired(String protocol, int opcode, Map<String, Object> packet) {
+        if (instructionCatalog == null) {
+            return;
+        }
+        CatalogLookup lookup = instructionCatalog.findVolume(
+                opcode, protocol, ProtocolInstructionCatalog.VOLUME_OUTBOUND);
+        if (lookup == null || !lookup.ok()) {
+            return;
+        }
+        List<String> errors = FieldDescriptionQualifier.conditionalRequiredErrors(packet, lookup.rows());
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(errors.get(0));
+        }
     }
 
     private static String newMsgId() {

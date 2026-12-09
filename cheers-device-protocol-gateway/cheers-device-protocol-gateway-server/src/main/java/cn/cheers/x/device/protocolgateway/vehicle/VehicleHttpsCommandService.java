@@ -11,6 +11,7 @@ import cn.cheers.x.module.dynamicbusiness.api.entity.EntityRpcApi;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
@@ -42,6 +43,8 @@ public class VehicleHttpsCommandService {
     private final ObjectMapper objectMapper;
     private final HttpExchange exchange;
 
+    /** 运行时用这一支。测试另有一支，用来换掉真实 HTTP。Spring 看到两个构造时不会自己选。 */
+    @Autowired
     public VehicleHttpsCommandService(
             DeviceProtocolVersionCatalog versions,
             ProtocolMappingCatalog mappings,

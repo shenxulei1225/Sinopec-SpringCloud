@@ -219,6 +219,7 @@ get_service_path() {
         gis|bmp-gis) echo "cheers-business-middle-platform/cheers-gis-server" ;;
         twin|cheers-twin) echo "cheers-twin/cheers-twin-server" ;;
         inspection) echo "cheers-inspection-task/cheers-inspection-task-server" ;;
+        emergency-command) echo "cheers-emergency-command/cheers-emergency-command-server" ;;
         protocol|device-protocol|protocol-gateway|cheers-device-protocol-gateway) echo "cheers-device-protocol-gateway/cheers-device-protocol-gateway-server" ;;
         uav|UAV|simulator|protocol-simulator) echo "cheers-device-protocol-gateway/cheers-device-protocol-simulator" ;;
         robot) echo "cheers-device-protocol-gateway/cheers-device-protocol-simulator" ;;
@@ -261,6 +262,7 @@ get_service_port() {
         gis|bmp-gis) echo "15109" ;;
         twin|cheers-twin) echo "15094" ;;
         inspection) echo "15095" ;;
+        emergency-command) echo "15113" ;;
         protocol|device-protocol|protocol-gateway|cheers-device-protocol-gateway) echo "8095" ;;
         uav|UAV|simulator|protocol-simulator) echo "8301" ;;
         robot) echo "8302" ;;
@@ -291,6 +293,7 @@ canonical_service_name() {
         gis|bmp-gis) echo "gis" ;;
         twin|cheers-twin) echo "twin" ;;
         inspection) echo "inspection" ;;
+        emergency-command) echo "emergency-command" ;;
         protocol|device-protocol|protocol-gateway|cheers-device-protocol-gateway) echo "protocol" ;;
         uav|UAV|simulator|protocol-simulator) echo "uav" ;;
         robot) echo "robot" ;;
@@ -310,7 +313,7 @@ canonical_service_name() {
 # 按职责套件（正名）。商城/演示类不进默认列表，路径仍保留可手启。
 BASE_SERVICES=(infra system gateway)
 WORKFLOW_SERVICES=(bpm)
-BIZ_SERVICES=(dynamic analysis inspection twin protocol)
+BIZ_SERVICES=(dynamic analysis inspection emergency-command twin protocol)
 BMP_SERVICES=(
     resource
     policy capability runtime orchestration
@@ -326,7 +329,7 @@ CORE_START_SERVICES=("${ALL_DUTY_SERVICES[@]}")
 ALL_START_SERVICES=("${ALL_DUTY_SERVICES[@]}")
 STOP_SERVICES=(
     gateway infra system bpm
-    dynamic analysis inspection twin protocol uav robot
+    dynamic analysis inspection emergency-command twin protocol uav robot
     routing topology orchestration runtime policy capability resource
     alarm work-order maintenance scene-3d gis
 )
@@ -451,7 +454,7 @@ start_service() {
     # 一律从仓库根 -pl <相对路径> -am，才能拉到跨父工程依赖（如 orchestration → emergency-api）
     case "$service_name" in
         resource|runtime|orchestration|policy|capability|topology|routing|\
-        alarm|work-order|maintenance|scene-3d|gis|twin|dynamic|analysis|inspection|protocol|uav|robot|bpm|system)
+        alarm|work-order|maintenance|scene-3d|gis|twin|dynamic|analysis|inspection|emergency-command|protocol|uav|robot|bpm|system)
             echo -e "${BLUE}   安装 ${service_path} 及依赖到 ${MAVEN_REPO_LOCAL}（-am install -DskipTests）...${NC}"
             (
                 cd "$SCRIPT_DIR" || exit 1
@@ -768,6 +771,7 @@ show_services() {
     printf "%-16s %-58s %-8s\n" "dynamic" "动态业务台账    cheers-dynamicbusiness/...-server" "15096"
     printf "%-16s %-58s %-8s\n" "analysis" "智能分析        cheers-intelligent-analysis-server" "15112"
     printf "%-16s %-58s %-8s\n" "inspection" "巡检任务" "15095"
+    printf "%-16s %-58s %-8s\n" "emergency-command" "应急指挥        cheers-emergency-command-server" "15113"
     printf "%-16s %-58s %-8s\n" "twin" "孪生" "15094"
     printf "%-16s %-58s %-8s\n" "protocol" "设备协议网关    cheers-device-protocol-gateway-server" "8095"
     printf "%-16s %-58s %-8s\n" "uav" "无人机 UAV 协议模拟器 cheers-device-protocol-simulator" "8301"

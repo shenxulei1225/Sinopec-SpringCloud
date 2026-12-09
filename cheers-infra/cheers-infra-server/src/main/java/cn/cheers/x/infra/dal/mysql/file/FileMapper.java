@@ -7,6 +7,8 @@ import cn.cheers.x.infra.controller.admin.file.vo.file.FilePageReqVO;
 import cn.cheers.x.infra.dal.dataobject.file.FileDO;
 import org.apache.ibatis.annotations.Mapper;
 
+import java.util.List;
+
 /**
  * 文件操作 Mapper
  *
@@ -21,6 +23,15 @@ public interface FileMapper extends BaseMapperX<FileDO> {
                 .likeIfPresent(FileDO::getType, reqVO.getType())
                 .betweenIfPresent(FileDO::getCreateTime, reqVO.getCreateTime())
                 .orderByDesc(FileDO::getId));
+    }
+
+    /** 同一落盘路径可能有多条时，取最新一条。没有记录则空。 */
+    default FileDO selectLatestByConfigIdAndPath(Long configId, String path) {
+        List<FileDO> rows = selectList(new LambdaQueryWrapperX<FileDO>()
+                .eq(FileDO::getConfigId, configId)
+                .eq(FileDO::getPath, path)
+                .orderByDesc(FileDO::getId));
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
 }

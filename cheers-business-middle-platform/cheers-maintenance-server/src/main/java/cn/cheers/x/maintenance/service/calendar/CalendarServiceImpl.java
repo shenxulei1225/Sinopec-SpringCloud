@@ -77,15 +77,25 @@ public class CalendarServiceImpl implements CalendarService {
         return new PageResult<>(page.getList().stream().map(this::convert).toList(), page.getTotal());
     }
 
+    /**
+     * 触发一条日历并派工。
+     * 班组和场站由这次请求带来。缺任一项就失败，不调用排程，也不把这条日历标成已触发。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void trigger(Long entryId) {
+    public void trigger(Long entryId, CalendarTriggerReqVO req) {
         CalendarEntryDO entry = calendarEntryMapper.selectById(entryId);
         if (entry == null) {
             throw exception(CALENDAR_ENTRY_NOT_EXISTS);
         }
         if (!STATUS_PLANNED.equals(entry.getStatus()) && !STATUS_FAILED.equals(entry.getStatus())) {
             throw exception(CALENDAR_STATUS_INVALID);
+        }
+        if (req == null || req.getAssigneeTeamId() == null || req.getAssigneeTeamId() <= 0) {
+            throw exception(CALENDAR_DISPATCH_TEAM_REQUIRED);
+        }
+        if (req.getFacilityId() == null || req.getFacilityId() <= 0) {
+            throw exception(CALENDAR_DISPATCH_FACILITY_REQUIRED);
         }
         if (!StringUtils.hasText(calendarProperties.getSchedulingMode())) {
             throw exception(CALENDAR_SCHEDULING_SPEC_REQUIRED);
@@ -97,6 +107,8 @@ public class CalendarServiceImpl implements CalendarService {
         try {
             ScheduleRunResponse response = scheduleRunApi.run(ScheduleRunRequest.builder()
                     .dispatchWorkOrders(true)
+                    .assigneeTeamId(req.getAssigneeTeamId())
+                    .facilityId(req.getFacilityId())
                     .scope(entry.getScope())
                     .assetId(entry.getAssetId())
                     .assetTypeCode(handbook.getAssetTypeCode())

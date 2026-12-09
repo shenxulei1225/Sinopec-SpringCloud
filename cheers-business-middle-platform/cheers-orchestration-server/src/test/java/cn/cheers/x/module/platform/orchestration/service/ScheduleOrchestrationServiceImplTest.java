@@ -23,8 +23,8 @@ import cn.cheers.x.module.platform.runtime.api.RuntimeQueryApi;
 import cn.cheers.x.module.platform.runtime.api.RuntimeSlotWriteApi;
 import cn.cheers.x.module.platform.runtime.api.dto.RuntimePersistReqDTO;
 import cn.cheers.x.module.platform.scheduling.engine.SchedulingEngine;
-import cn.cheers.x.workorder.api.WorkOrderApi;
-import cn.cheers.x.workorder.api.dto.WorkOrderCreateReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.WorkOrderCatalogWriteRpcApi;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.dto.WorkOrderCatalogCreateReqDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -57,7 +57,7 @@ class ScheduleOrchestrationServiceImplTest {
     @Mock private PolicyResolveApi policyResolveApi;
     @Mock private ProcessCapabilityBindingApi processCapabilityBindingApi;
     @Mock private MappingProfileApi mappingProfileApi;
-    @Mock private WorkOrderApi workOrderApi;
+    @Mock private WorkOrderCatalogWriteRpcApi workOrderCatalogWriteRpcApi;
     @Mock private MaintenanceApi maintenanceApi;
 
     private ScheduleOrchestrationServiceImpl scheduleOrchestrationService;
@@ -72,7 +72,7 @@ class ScheduleOrchestrationServiceImplTest {
         ReflectionTestUtils.setField(runner, "policyResolveApi", policyResolveApi);
         ReflectionTestUtils.setField(runner, "processCapabilityBindingApi", processCapabilityBindingApi);
         ReflectionTestUtils.setField(runner, "mappingProfileApi", mappingProfileApi);
-        ReflectionTestUtils.setField(runner, "workOrderApi", workOrderApi);
+        ReflectionTestUtils.setField(runner, "workOrderCatalogWriteRpcApi", workOrderCatalogWriteRpcApi);
         ReflectionTestUtils.setField(runner, "maintenanceApi", maintenanceApi);
         ReflectionTestUtils.setField(runner, "templateRegistry", new OrchestrationTemplateRegistry());
         ReflectionTestUtils.setField(runner, "phaseHandlerRegistry", new PhaseHandlerRegistry(List.of()));
@@ -90,6 +90,7 @@ class ScheduleOrchestrationServiceImplTest {
     void runSchedule_dispatchWithoutStandardAndScope_failsBeforePersist() {
         ScheduleRunRequest request = baseRequest();
         request.setDispatchWorkOrders(true);
+        request.setAssigneeTeamId(8L);
         request.setFieldWorkStandardId(null);
         request.setScope(null);
 
@@ -98,7 +99,7 @@ class ScheduleOrchestrationServiceImplTest {
 
         assertEquals(ErrorCodeConstants.SCHEDULE_DISPATCH_STANDARD_REQUIRED.getCode(), ex.getCode());
         verify(runtimePersistApi, never()).persist(any(RuntimePersistReqDTO.class));
-        verify(workOrderApi, never()).create(any());
+        verify(workOrderCatalogWriteRpcApi, never()).create(any());
         verify(schedulingEngine, never()).solve(anyList(), any(), anyString());
     }
 
@@ -107,21 +108,24 @@ class ScheduleOrchestrationServiceImplTest {
     void runSchedule_explicitStandard_skipsBinding() {
         ScheduleRunRequest request = baseRequest();
         request.setDispatchWorkOrders(true);
+        request.setAssigneeTeamId(8L);
         request.setFieldWorkStandardId(3L);
         request.setScope("inspection");
 
         when(schedulingEngine.solve(anyList(), any(), anyString(), anyList()))
                 .thenReturn(List.of(ResourceReservationDTO.builder().candidateId("slot-1").workId("work-1").build()));
         when(runtimePersistApi.persist(any(RuntimePersistReqDTO.class))).thenReturn(CommonResult.success(null));
-        when(workOrderApi.create(any())).thenReturn(CommonResult.success(100L));
+        when(workOrderCatalogWriteRpcApi.create(any())).thenReturn(CommonResult.success(100L));
 
         ScheduleRunResponse response = scheduleOrchestrationService.runSchedule(request, 1L);
 
         assertEquals(List.of(100L), response.getWorkOrderIds());
         verify(maintenanceApi, never()).resolveBinding(any());
-        ArgumentCaptor<WorkOrderCreateReqDTO> captor = ArgumentCaptor.forClass(WorkOrderCreateReqDTO.class);
-        verify(workOrderApi).create(captor.capture());
-        assertEquals(3L, captor.getValue().getStandardId());
+        ArgumentCaptor<WorkOrderCatalogCreateReqDTO> captor = ArgumentCaptor.forClass(WorkOrderCatalogCreateReqDTO.class);
+        verify(workOrderCatalogWriteRpcApi).create(captor.capture());
+        assertEquals(8L, captor.getValue().getAssigneeTeamId());
+        assertEquals(1L, captor.getValue().getFacilityId());
+        assertEquals("inspection", captor.getValue().getScope());
     }
 
     @Test
@@ -129,6 +133,7 @@ class ScheduleOrchestrationServiceImplTest {
     void runSchedule_bindingResolve_usesResolvedStandard() {
         ScheduleRunRequest request = baseRequest();
         request.setDispatchWorkOrders(true);
+        request.setAssigneeTeamId(8L);
         request.setFieldWorkStandardId(null);
         request.setScope("inspection");
         request.setAssetTypeCode("PUMP");
@@ -139,13 +144,14 @@ class ScheduleOrchestrationServiceImplTest {
         when(schedulingEngine.solve(anyList(), any(), anyString(), anyList()))
                 .thenReturn(List.of(ResourceReservationDTO.builder().candidateId("slot-1").workId("work-1").build()));
         when(runtimePersistApi.persist(any(RuntimePersistReqDTO.class))).thenReturn(CommonResult.success(null));
-        when(workOrderApi.create(any())).thenReturn(CommonResult.success(200L));
+        when(workOrderCatalogWriteRpcApi.create(any())).thenReturn(CommonResult.success(200L));
 
         scheduleOrchestrationService.runSchedule(request, 1L);
 
-        ArgumentCaptor<WorkOrderCreateReqDTO> captor = ArgumentCaptor.forClass(WorkOrderCreateReqDTO.class);
-        verify(workOrderApi).create(captor.capture());
-        assertEquals(9L, captor.getValue().getStandardId());
+        ArgumentCaptor<WorkOrderCatalogCreateReqDTO> captor = ArgumentCaptor.forClass(WorkOrderCatalogCreateReqDTO.class);
+        verify(workOrderCatalogWriteRpcApi).create(captor.capture());
+        assertEquals(8L, captor.getValue().getAssigneeTeamId());
+        assertEquals("inspection", captor.getValue().getScope());
     }
 
     @Test
@@ -162,7 +168,7 @@ class ScheduleOrchestrationServiceImplTest {
 
         assertEquals(1, response.getSlots().size());
         verify(runtimePersistApi).persist(any(RuntimePersistReqDTO.class));
-        verify(workOrderApi, never()).create(any());
+        verify(workOrderCatalogWriteRpcApi, never()).create(any());
     }
 
     private static ScheduleRunRequest baseRequest() {

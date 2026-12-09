@@ -1,5 +1,6 @@
 package cn.cheers.x.scene.platform.service.basemap;
 
+import cn.cheers.x.gis.api.dto.DrivingMapCredentialDTO;
 import cn.cheers.x.scene.platform.controller.admin.basemap.vo.GisProviderConnectionRespVO;
 
 import java.util.List;
@@ -9,6 +10,14 @@ import java.util.List;
  */
 public interface GisProviderConnectionQueryService {
 
-    /** 五种地图服务各一行（固定顺序：天地图、Cesium、GeoServer、超图、ArcGIS）。 */
+    /**
+     * 每种地图服务一行。顺序：天地图、Cesium、GeoServer、超图、ArcGIS、百度、高德。
+     * 百度、高德的密钥正文只给能保存连接的人。其他人只看到是否已配置。
+     */
     List<GisProviderConnectionRespVO> listConnections();
+
+    /**
+     * 驾车路线用的那一把密钥。已保存百度就返回百度，只保存了高德才返回高德。都没有时返回 null。
+     */
+    DrivingMapCredentialDTO drivingCredential();
 }

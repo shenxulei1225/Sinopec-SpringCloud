@@ -19,9 +19,11 @@ import cn.cheers.x.inspection.task.service.execution.steptree.TaskStepTreeGenera
 import cn.cheers.x.module.platform.contract.dto.reservation.ResourceReservationDTO;
 import cn.cheers.x.module.platform.contract.dto.runtime.RuntimeJobDTO;
 import cn.cheers.x.module.platform.contract.enums.RuntimeJobStatus;
+import cn.cheers.x.inspection.task.service.task.Go2RtcStreamRegistrar;
 import cn.cheers.x.inspection.task.service.task.PatrolPlannedRouteSupport;
 import cn.cheers.x.inspection.task.service.task.PatrolTaskDraft;
 import cn.cheers.x.inspection.task.service.task.PatrolTaskEntityStore;
+import cn.cheers.x.inspection.task.service.task.TaskPatrolRecordingSupport;
 import cn.cheers.x.module.platform.contract.ContractVersions;
 import cn.cheers.x.module.platform.contract.dto.schedule.ScheduleConflictReportDTO;
 import cn.cheers.x.module.platform.contract.dto.schedule.ScheduleRunRequest;
@@ -139,6 +141,9 @@ public class PatrolRouteFacadeServiceImpl implements PatrolRouteFacadeService {
 
     @Resource
     private PatrolOpenRunMaterializeService patrolOpenRunMaterializeService;
+
+    @Resource
+    private Go2RtcStreamRegistrar go2RtcStreamRegistrar;
 
     @Resource
     private PatrolMissionTranslateService patrolMissionTranslateService;
@@ -333,6 +338,8 @@ public class PatrolRouteFacadeServiceImpl implements PatrolRouteFacadeService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ScheduleRunResponse commitOrchestration(PatrolOrchestrationRunReqVO reqVO) {
+        // 机器人和东古要收流。流媒体没开就停在按钮上，已发布内容、占窗、待执行都先不改。
+        requireMediaOnlineBeforeCommit(reqVO);
         Long taskId = reqVO.getTaskId();
         // 先记下是不是已经发布。后面成功才把当前方式写进草稿。第一次生成不写草稿。
         boolean updatingPublished = taskId != null
@@ -451,6 +458,36 @@ public class PatrolRouteFacadeServiceImpl implements PatrolRouteFacadeService {
     }
 
     /**
+     * 机器人和东古要点生成或更新时，流媒体必须已经开着。
+     * 没开就弹出「流媒体网关连不上，不能登记收流名字」，这次不改任务。
+     * 大疆机内录像不查流媒体。第 3 步生成指令也不走这里。
+     */
+    private void requireMediaOnlineBeforeCommit(PatrolOrchestrationRunReqVO reqVO) {
+        if (!needsServerIngest(reqVO)) {
+            return;
+        }
+        go2RtcStreamRegistrar.requireOnline();
+    }
+
+    private boolean needsServerIngest(PatrolOrchestrationRunReqVO reqVO) {
+        String protocol = protocolOnPage(reqVO);
+        if (!StringUtils.hasText(protocol) && reqVO.getTaskId() != null) {
+            PatrolTaskDraft stored = patrolTaskEntityStore.require(reqVO.getTaskId());
+            if (stored != null && stored.executionDeviceBinding() != null) {
+                protocol = stored.executionDeviceBinding().getProtocolCode();
+            }
+        }
+        return TaskPatrolRecordingSupport.usesServerIngest(protocol);
+    }
+
+    private static String protocolOnPage(PatrolOrchestrationRunReqVO reqVO) {
+        if (reqVO.getPage() == null || reqVO.getPage().getExecutionDeviceBinding() == null) {
+            return null;
+        }
+        return reqVO.getPage().getExecutionDeviceBinding().getProtocolCode();
+    }
+
+    /**
      * 试排快照落库：persist → finalize planned；待执行与 committed 由 {@link #finishGenerateTaskCommit} 统一完成。
      */
     private String commitArrangePreviewSnapshot(
@@ -514,8 +551,9 @@ public class PatrolRouteFacadeServiceImpl implements PatrolRouteFacadeService {
     }
 
     /**
-     * 试排快照只有 candidate 时刻；落库前绑 runtimeJobId，planned 留空供 finalizePlannedSchedule 定稿。
-     * 写下的是这一页新计划，状态固定计划中。不把旧占窗的完成态和实测结束时刻抄进来。
+     * 这一页的新时间写成这次的计划执行时间。
+     * 计划点编号不变时，用这个新时间盖掉上次记下的执行时间。空着不写的话，旧时间会留着，待执行仍显示旧计划。
+     * 不把旧的完成状态和实测结束时刻抄进来。
      */
     private static List<ScheduleSlotDTO> bindPreviewSlotsToRuntimeJob(
             List<ScheduleSlotDTO> previewSlots, String runtimeJobId) {
@@ -537,6 +575,8 @@ public class PatrolRouteFacadeServiceImpl implements PatrolRouteFacadeService {
                     .entityTypeCode(source.getEntityTypeCode())
                     .candidateStart(candidateStart)
                     .candidateEnd(candidateEnd)
+                    .plannedStart(candidateStart)
+                    .plannedEnd(candidateEnd)
                     .assignedResources(source.getAssignedResources())
                     .lockState(SlotLockState.NONE)
                     .slotStatus(SlotStatus.PLANNED)

@@ -259,6 +259,12 @@ public interface EntityRepository {
     void delete(Long id, String entityTypeCode);
 
     /**
+     * 从库里删掉这一行（不打删除标记）。只给默认「删除」配了物理删除的目录用。
+     * 关系、分类挂靠由调用方先清掉。
+     */
+    void physicalDelete(Long id, String entityTypeCode);
+
+    /**
      * 批量删除实体
      * 
      * @param ids 实体ID列表

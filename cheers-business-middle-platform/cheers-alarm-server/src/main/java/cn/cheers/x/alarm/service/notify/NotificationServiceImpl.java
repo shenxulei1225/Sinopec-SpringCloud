@@ -2,7 +2,7 @@ package cn.cheers.x.alarm.service.notify;
 
 import cn.cheers.x.alarm.dal.dataobject.AlarmDO;
 import cn.cheers.x.alarm.dal.dataobject.LinkageExecutionDO;
-import cn.cheers.x.alarm.dal.mysql.AlarmMapper;
+import cn.cheers.x.alarm.service.alarm.AlarmCatalogReader;
 import cn.cheers.x.alarm.enums.AlarmLevelEnum;
 import cn.cheers.x.system.api.mail.MailSendApi;
 import cn.cheers.x.system.api.mail.dto.MailSendSingleToUserReqDTO;
@@ -47,8 +47,9 @@ import java.util.*;
 @Slf4j
 public class NotificationServiceImpl implements NotificationService {
 
+    /** 联动失败通知里的告警编号是告警目录记录的编号。按编号读目录，不读告警服务的旧告警表。 */
     @Resource
-    private AlarmMapper alarmMapper;
+    private AlarmCatalogReader alarmCatalogReader;
 
     @Autowired(required = false)
     private NotifyMessageSendApi notifyMessageSendApi;
@@ -167,7 +168,7 @@ public class NotificationServiceImpl implements NotificationService {
             // 获取关联的告警信息
             AlarmDO alarm = null;
             if (execution.getAlarmId() != null) {
-                alarm = alarmMapper.selectById(execution.getAlarmId());
+                alarm = alarmCatalogReader.read(execution.getAlarmId());
             }
 
             String title = buildLinkageFailureTitle(execution);

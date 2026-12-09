@@ -43,7 +43,7 @@ public final class AlarmFacilityCount {
             if ("未处理".equals(status) || "处理中".equals(status) || "复核中".equals(status)
                     || "维修中".equals(status) || "应急事件处理".equals(status)) {
                 open += 1;
-            } else if ("已处理".equals(status)) {
+            } else if ("已处理".equals(status) || "已关闭".equals(status)) {
                 cleared += 1;
             }
         }

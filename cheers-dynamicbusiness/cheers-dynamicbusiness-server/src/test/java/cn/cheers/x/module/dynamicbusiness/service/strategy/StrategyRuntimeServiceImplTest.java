@@ -1,9 +1,9 @@
 package cn.cheers.x.module.dynamicbusiness.service.strategy;
 
 import cn.cheers.x.alarm.api.AlarmNotifyApi;
-import cn.cheers.x.alarm.api.AlarmTriggerApi;
-import cn.cheers.x.alarm.api.dto.AlarmTriggerRespDTO;
 import cn.cheers.x.device.protocolgateway.api.DeviceProtocolMissionApi;
+import cn.cheers.x.framework.tenant.core.context.TenantContextHolder;
+import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmRecordWriter;
 import cn.cheers.x.device.protocolgateway.api.dto.MissionStartRespDTO;
 import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.common.pojo.CommonResult;
@@ -25,6 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -34,7 +37,7 @@ class StrategyRuntimeServiceImplTest {
 
     private ConditionStrategyService conditionStrategyService;
     private TaskExecutionSessionService sessionService;
-    private AlarmTriggerApi alarmTriggerApi;
+    private AlarmRecordWriter alarmRecordWriter;
     private AlarmNotifyApi alarmNotifyApi;
     private DeviceProtocolMissionApi missionApi;
     private StrategyRuntimeServiceImpl service;
@@ -43,13 +46,13 @@ class StrategyRuntimeServiceImplTest {
     void setUp() {
         conditionStrategyService = mock(ConditionStrategyService.class);
         sessionService = mock(TaskExecutionSessionService.class);
-        alarmTriggerApi = mock(AlarmTriggerApi.class);
+        alarmRecordWriter = mock(AlarmRecordWriter.class);
         alarmNotifyApi = mock(AlarmNotifyApi.class);
         missionApi = mock(DeviceProtocolMissionApi.class);
         service = new StrategyRuntimeServiceImpl();
         ReflectionTestUtils.setField(service, "conditionStrategyService", conditionStrategyService);
         ReflectionTestUtils.setField(service, "taskExecutionSessionService", sessionService);
-        ReflectionTestUtils.setField(service, "alarmTriggerApi", alarmTriggerApi);
+        ReflectionTestUtils.setField(service, "alarmRecordWriter", alarmRecordWriter);
         ReflectionTestUtils.setField(service, "alarmNotifyApi", alarmNotifyApi);
         ReflectionTestUtils.setField(service, "deviceProtocolMissionApi", missionApi);
     }
@@ -68,7 +71,9 @@ class StrategyRuntimeServiceImplTest {
         assertEquals("往执行账里记一条过程", resp.getActionName());
         assertEquals(1, resp.getProcessEntryCount());
         verify(sessionService).appendProcess(any());
-        verify(alarmTriggerApi, never()).trigger(any());
+        verify(alarmRecordWriter, never()).open(anyLong(), any(), nullable(String.class), any(), any(), any(), any(),
+                anyLong(), anyLong(), nullable(String.class), nullable(String.class), nullable(String.class),
+                nullable(Long.class));
     }
 
     @Test
@@ -118,19 +123,24 @@ class StrategyRuntimeServiceImplTest {
     void handle_fieldCompareAlarm_raisesWithoutGuessingDevice() {
         when(conditionStrategyService.listVisibleEnabled(StrategyTriggerEventDTO.EVENT_COLLECTION_RECEIVED))
                 .thenReturn(List.of(alarmStrategy()));
-        AlarmTriggerRespDTO alarm = new AlarmTriggerRespDTO();
-        alarm.setAlarmId(77L);
-        alarm.setAlarmCode("ALM-1");
-        when(alarmTriggerApi.trigger(any())).thenReturn(CommonResult.success(alarm));
-
-        StrategyTriggerEventDTO event = collectionEvent(null);
-        event.setFields(Map.of("pressure", 80));
-        StrategyHandleRespDTO resp = service.handle(event);
-        assertTrue(resp.isMatched());
-        assertEquals("新增一条告警", resp.getActionName());
-        assertEquals(77L, resp.getAlarmId());
-        verify(alarmTriggerApi).trigger(any());
-        verify(sessionService, never()).appendProcess(any());
+        when(alarmRecordWriter.open(anyLong(), eq(3L), nullable(String.class), any(), any(), eq("WARNING"), any(),
+                eq(11L), eq(22L), nullable(String.class), nullable(String.class), nullable(String.class),
+                nullable(Long.class))).thenReturn(77L);
+        TenantContextHolder.setTenantId(123L);
+        try {
+            StrategyTriggerEventDTO event = collectionEvent(null);
+            event.setFields(Map.of("pressure", 80));
+            StrategyHandleRespDTO resp = service.handle(event);
+            assertTrue(resp.isMatched());
+            assertEquals("新增一条告警", resp.getActionName());
+            assertEquals(77L, resp.getAlarmId());
+            verify(alarmRecordWriter).open(anyLong(), eq(3L), nullable(String.class), any(), any(), eq("WARNING"), any(),
+                    eq(11L), eq(22L), nullable(String.class), nullable(String.class), nullable(String.class),
+                    nullable(Long.class));
+            verify(sessionService, never()).appendProcess(any());
+        } finally {
+            TenantContextHolder.clear();
+        }
     }
 
     @Test
@@ -141,7 +151,9 @@ class StrategyRuntimeServiceImplTest {
         event.setFields(Map.of("pressure", 10));
         StrategyHandleRespDTO resp = service.handle(event);
         assertFalse(resp.isMatched());
-        verify(alarmTriggerApi, never()).trigger(any());
+        verify(alarmRecordWriter, never()).open(anyLong(), any(), nullable(String.class), any(), any(), any(), any(),
+                anyLong(), anyLong(), nullable(String.class), nullable(String.class), nullable(String.class),
+                nullable(Long.class));
     }
 
     @Test
@@ -153,7 +165,9 @@ class StrategyRuntimeServiceImplTest {
         StrategyTriggerEventDTO event = collectionEvent(null);
         event.setFields(Map.of("pressure", 80));
         assertThrows(ServiceException.class, () -> service.handle(event));
-        verify(alarmTriggerApi, never()).trigger(any());
+        verify(alarmRecordWriter, never()).open(anyLong(), any(), nullable(String.class), any(), any(), any(), any(),
+                anyLong(), anyLong(), nullable(String.class), nullable(String.class), nullable(String.class),
+                nullable(Long.class));
     }
 
     @Test

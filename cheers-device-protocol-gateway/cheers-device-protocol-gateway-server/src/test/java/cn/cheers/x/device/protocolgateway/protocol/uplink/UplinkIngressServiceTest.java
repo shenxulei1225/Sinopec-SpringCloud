@@ -21,10 +21,12 @@ import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -69,13 +71,30 @@ class UplinkIngressServiceTest {
     }
 
     @Test
-    void heartbeat_doesNotEcho_noAck_noPublish() {
-        ingress.handle(AccessChannelCodes.INSPECTION, "d1", "{\"opcode\":500105,\"msgId\":\"h1\"}");
+    void heartbeat_repliesOnce_sameOpcodeAndMsgId_noAck_noPublish() throws Exception {
+        String request = "{\"opcode\":500105,\"msgId\":\"h1\",\"time\":1}";
+        ingress.handle(AccessChannelCodes.INSPECTION, "d1", request);
+        ingress.handle(AccessChannelCodes.INSPECTION, "d1", request);
 
-        verify(monitorHub).copyInbound(eq("d1"), anyString());
-        verify(transport, never()).sendText(anyString(), anyString());
+        ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+        verify(transport, times(1)).sendText(eq("d1"), captor.capture());
+        String reply = captor.getValue();
+        assertEquals(500105, codec.readOpcode(reply));
+        assertEquals("h1", codec.readMsgId(reply));
+        long time = new ObjectMapper().readTree(reply).path("time").asLong();
+        long now = System.currentTimeMillis();
+        assertTrue(time >= now - 5_000L && time <= now + 5_000L);
+        verify(monitorHub, times(2)).copyInbound(eq("d1"), anyString());
         verify(publisher, never()).publish(org.mockito.ArgumentMatchers.any());
         verify(transcript, never()).enqueue(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void heartbeat_newMsgId_repliesAgain() {
+        ingress.handle(AccessChannelCodes.INSPECTION, "d1", "{\"opcode\":500105,\"msgId\":\"h1\"}");
+        ingress.handle(AccessChannelCodes.INSPECTION, "d1", "{\"opcode\":500105,\"msgId\":\"h2\"}");
+
+        verify(transport, times(2)).sendText(eq("d1"), anyString());
     }
 
     @Test

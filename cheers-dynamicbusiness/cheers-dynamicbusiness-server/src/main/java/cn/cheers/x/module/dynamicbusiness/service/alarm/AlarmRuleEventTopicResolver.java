@@ -2,7 +2,7 @@ package cn.cheers.x.module.dynamicbusiness.service.alarm;
 
 import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmTypeCatalog;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityRpcFacadeService;
 import lombok.RequiredArgsConstructor;

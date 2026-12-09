@@ -36,10 +36,11 @@ public class CalendarController {
     }
 
     @PostMapping("/{id}/trigger")
-    @Operation(summary = "触发日历条目：schedule/run + 派工")
+    @Operation(summary = "触发日历并派工。请求里要带班组和场站，缺了就失败")
     @PreAuthorize("@ss.hasPermission('maintenance:calendar:trigger')")
-    public CommonResult<Boolean> trigger(@PathVariable("id") Long id) {
-        calendarService.trigger(id);
+    public CommonResult<Boolean> trigger(@PathVariable("id") Long id,
+                                         @RequestBody(required = false) CalendarTriggerReqVO req) {
+        calendarService.trigger(id, req);
         return success(true);
     }
 }

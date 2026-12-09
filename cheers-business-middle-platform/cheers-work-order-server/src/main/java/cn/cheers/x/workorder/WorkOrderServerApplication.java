@@ -7,7 +7,8 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
 @SpringBootApplication
 @EnableFeignClients(basePackages = {
         "cn.cheers.x.maintenance.api",
-        "cn.cheers.x.module.dynamicbusiness.api.persongroup"
+        "cn.cheers.x.module.dynamicbusiness.api.persongroup",
+        "cn.cheers.x.module.dynamicbusiness.api.entity"
 })
 public class WorkOrderServerApplication {
 

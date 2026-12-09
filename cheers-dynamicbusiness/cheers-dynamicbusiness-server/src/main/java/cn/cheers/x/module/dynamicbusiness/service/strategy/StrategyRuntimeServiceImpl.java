@@ -1,11 +1,8 @@
 package cn.cheers.x.module.dynamicbusiness.service.strategy;
 
 import cn.cheers.x.alarm.api.AlarmNotifyApi;
-import cn.cheers.x.alarm.api.AlarmTriggerApi;
 import cn.cheers.x.alarm.api.dto.AlarmNotifyReqDTO;
 import cn.cheers.x.alarm.api.dto.AlarmNotifyRespDTO;
-import cn.cheers.x.alarm.api.dto.AlarmTriggerReqDTO;
-import cn.cheers.x.alarm.api.dto.AlarmTriggerRespDTO;
 import cn.cheers.x.device.protocolgateway.api.DeviceProtocolMissionApi;
 import cn.cheers.x.device.protocolgateway.api.dto.MissionDownlinkSnapshotMaps;
 import cn.cheers.x.device.protocolgateway.api.dto.MissionStartRespDTO;
@@ -15,6 +12,7 @@ import cn.cheers.x.device.protocolgateway.api.mission.DeviceMissionPlan;
 import cn.cheers.x.device.protocolgateway.api.mission.DispatchAction;
 import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.common.pojo.CommonResult;
+import cn.cheers.x.framework.tenant.core.context.TenantContextHolder;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionAppendProcessReqDTO;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionAppendProcessRespDTO;
 import cn.cheers.x.module.dynamicbusiness.api.execution.dto.TaskExecutionStartReqDTO;
@@ -24,6 +22,7 @@ import cn.cheers.x.module.dynamicbusiness.api.strategy.dto.StrategyHandleRespDTO
 import cn.cheers.x.module.dynamicbusiness.api.strategy.dto.StrategyItemDTO;
 import cn.cheers.x.module.dynamicbusiness.api.strategy.dto.StrategyTriggerEventDTO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.strategy.ConditionStrategyDO;
+import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmRecordWriter;
 import cn.cheers.x.module.dynamicbusiness.service.execution.TaskExecutionSessionService;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
@@ -35,11 +34,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 按库里已启用策略匹配事件，并调用已登记动作。
  * <p>上一条的账本编号、告警编号传给后面的策略。发给设备失败则停，后面不得当已经开始。
  * <p>禁止：表空时再偷偷插一条；没有账本编号还去猜设备；未命中却假装已记账或已告警。
+ * 新增告警只写告警目录，不调用旧告警表的触发接口。
  */
 @Service
 public class StrategyRuntimeServiceImpl implements StrategyRuntimeService {
@@ -51,7 +52,7 @@ public class StrategyRuntimeServiceImpl implements StrategyRuntimeService {
     private TaskExecutionSessionService taskExecutionSessionService;
 
     @Resource
-    private AlarmTriggerApi alarmTriggerApi;
+    private AlarmRecordWriter alarmRecordWriter;
 
     @Resource
     private AlarmNotifyApi alarmNotifyApi;
@@ -333,22 +334,23 @@ public class StrategyRuntimeServiceImpl implements StrategyRuntimeService {
         if (alarmTypeId == null || !StringUtils.hasText(alarmLevel) || deviceId == null || locationId == null) {
             throw new ServiceException(400, "新增一条告警必须在策略上写明告警类型、级别、设备和位置，不能从设备逻辑编号猜");
         }
-        AlarmTriggerReqDTO req = new AlarmTriggerReqDTO();
-        req.setAlarmTypeId(alarmTypeId);
-        req.setAlarmLevel(alarmLevel.trim());
-        req.setDeviceId(deviceId);
-        req.setLocationId(locationId);
-        req.setAlarmContent(resolveAlarmContent(event, row));
-        req.setTriggerValue(firstFieldValue(event));
-        req.setRuleId(row.getId());
-        CommonResult<AlarmTriggerRespDTO> rpc = alarmTriggerApi.trigger(req);
-        if (rpc == null || !rpc.isSuccess() || rpc.getData() == null || rpc.getData().getAlarmId() == null) {
-            throw new ServiceException(
-                    rpc != null ? rpc.getCode() : 500,
-                    rpc != null && StringUtils.hasText(rpc.getMsg()) ? rpc.getMsg() : "新增一条告警失败");
-        }
+        String content = resolveAlarmContent(event, row);
+        Long alarmId = alarmRecordWriter.open(
+                TenantContextHolder.getRequiredTenantId(),
+                alarmTypeId,
+                null,
+                "strategy-" + row.getId() + "-" + UUID.randomUUID(),
+                content,
+                alarmLevel.trim(),
+                content,
+                deviceId,
+                locationId,
+                firstFieldValue(event),
+                null,
+                null,
+                null);
         StrategyHandleRespDTO resp = matched(row);
-        resp.setAlarmId(rpc.getData().getAlarmId());
+        resp.setAlarmId(alarmId);
         return resp;
     }
 

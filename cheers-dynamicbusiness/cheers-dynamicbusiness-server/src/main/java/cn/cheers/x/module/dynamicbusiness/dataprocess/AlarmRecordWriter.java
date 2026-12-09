@@ -5,24 +5,34 @@ import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.security.core.LoginUser;
 import cn.cheers.x.framework.security.core.util.SecurityFrameworkUtils;
 import cn.cheers.x.framework.tenant.core.util.TenantUtils;
+import cn.cheers.x.module.dynamicbusiness.api.alarm.dto.AlarmCatalogRemindItemDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
-import cn.cheers.x.module.dynamicbusiness.dal.dataobject.datapermission.CatalogOwnershipDO;
-import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entitytype.EntityTypeDO;
-import cn.cheers.x.module.dynamicbusiness.dal.mysql.entitytype.EntityTypeMapper;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
-import cn.cheers.x.module.dynamicbusiness.service.datapermission.CatalogOwnershipQueryService;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityCreateReqVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.EntityUpdateReqVO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.category.CategoryDO;
+import cn.cheers.x.module.dynamicbusiness.dal.dataobject.datapermission.CatalogOwnershipDO;
+import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entitytype.EntityTypeDO;
+import cn.cheers.x.module.dynamicbusiness.dal.dataobject.model.ModelDO;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.category.CategoryMapper;
+import cn.cheers.x.module.dynamicbusiness.dal.mysql.entitytype.EntityTypeMapper;
+import cn.cheers.x.module.dynamicbusiness.dal.mysql.model.ModelMapper;
+import cn.cheers.x.module.dynamicbusiness.framework.entity.EntityTableNameHandler;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.framework.tenant.TenantPhysicalTableNames;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmLifecycleEventPublisher;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmModelCodes;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmRuleFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.service.datapermission.CatalogOwnershipQueryService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityRpcFacadeService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.relation.EntityCategoryRelationService;
-import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmLifecycleEventPublisher;
+import cn.cheers.x.module.dynamicbusiness.service.operation.BusinessOperationService;
 import cn.cheers.x.system.api.user.AdminUserApi;
 import cn.cheers.x.system.api.user.dto.AdminUserRespDTO;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -41,28 +51,55 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 把已经决定要记的告警写进告警目录。
- * 类型必须是这本目录里的分类。缺设备不写。
- * 归属按这本告警目录已经声明的那一跳，从设备上已经填写的同一栏抄。必填没填就不记。
- * 告警位置写这些归属记录的名称，给人看。不判断名称是不是分区编号。
- * 改已有告警时，把这条上已经记下的归属原样再提交。不回设备重算，也不补一栏。
- * 同一台设备同一条规则还开着时，仍用原来那一条。
- * 新记录写下产生这一行，复核是未复核。再次出现和关闭再追加一行。
- * 产生和消除按告警规则引用的事件主题写入 outbox。告警写入不查询联动。
- * 发出去的主题内容带告警设备和告警位置，写入设备、位置的编号和名称。名称在发出时译好。缺名称不发。
- * 原因、后果、联动、允许响应时间从告警规则抄当时的原文。规则上没写或没有对应规则，这四项空着。
- * 不判断阈值。不在读列表时补脉络。不编这四项的文字。
- * 缺少发布事件引用时整次写入失败，禁止记完告警后直接调用联动。
+ *
+ * <p>管什么：按平台字段编码写入告警记录、抄规则帮助文、按分类编码挂类型、发生命周期事件；
+ * 再次出现与信号关闭走 updateByOperation / executeInternal，与人工业务操作共用状态字段权威。</p>
+ * <p>不管什么：创建目录/字段/型号；按中文名称找字段；比较读数；页面权限。</p>
+ * <p>禁止：注入或调用 CatalogEnsure；缺型号或缺分类时静默补建；信号关闭绕过业务操作改状态；
+ * 为了抑制再往旧告警表插一行。</p>
  */
 @Service
 @Slf4j
 public class AlarmRecordWriter {
 
+    /** 信号关闭专用业务操作；page_codes 为空，只允许 executeInternal。 */
+    private static final String SIGNAL_CLOSE = "signal_close";
+    /** 人在告警服务上点「确认 / 处理」时，目录上对应的已有操作。 */
+    private static final String MARK_HANDLING = "mark_handling";
+    /** 人在告警服务上点「关闭」时，目录上对应的已有操作。 */
+    private static final String HUMAN_CLOSE = "close";
+    /** 同一设备、同一告警分类，五分钟内不另开一条。 */
+    private static final int SUPPRESSION_WINDOW_MINUTES = 5;
+    /** 超时仍未处理时只追加脉络，不改处理状态。page_codes 为空，只允许 executeInternal。 */
+    private static final String REMIND_OVERDUE = "remind_overdue";
+
     private static final String SUPER_USERNAME = "super";
     private static final ZoneId CLOCK = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter CLOCK_TEXT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
-    @Resource
-    private AlarmCatalogEnsure alarmCatalogEnsure;
+    private static final List<String> STORED_ALARM_FIELDS = List.of(
+            AlarmFieldCodes.DEVICE,
+            AlarmFieldCodes.LOCATION,
+            AlarmFieldCodes.LEVEL,
+            AlarmFieldCodes.CONTENT,
+            AlarmFieldCodes.POINT,
+            AlarmFieldCodes.TRIGGER_VALUE,
+            AlarmFieldCodes.THRESHOLD,
+            AlarmFieldCodes.HANDLING_STATUS,
+            AlarmFieldCodes.HANDLING_TRACE,
+            AlarmFieldCodes.REVIEW_STATUS,
+            AlarmFieldCodes.CAUSE,
+            AlarmFieldCodes.CONSEQUENCE,
+            AlarmFieldCodes.LINKAGE_NOTE,
+            AlarmFieldCodes.RESPONSE_TIME,
+            AlarmFieldCodes.SHELVED_UNTIL);
+
+    private static final List<String> RULE_HELP_FIELDS = List.of(
+            AlarmFieldCodes.CAUSE,
+            AlarmFieldCodes.CONSEQUENCE,
+            AlarmFieldCodes.LINKAGE_NOTE,
+            AlarmFieldCodes.RESPONSE_TIME);
+
     @Resource
     private EntityService entityService;
     @Resource
@@ -76,17 +113,26 @@ public class AlarmRecordWriter {
     @Resource
     private EntityTypeMapper entityTypeMapper;
     @Resource
+    private ModelMapper modelMapper;
+    @Resource
     private AdminUserApi adminUserApi;
     @Resource
     private AlarmLifecycleEventPublisher alarmLifecycleEventPublisher;
+    @Resource
+    private BusinessOperationService businessOperationService;
+    @Resource
+    private EntityTableNameHandler entityTableNameHandler;
+    @Resource
+    private JdbcTemplate jdbcTemplate;
 
     @Transactional(rollbackFor = Exception.class)
-    public void open(long tenantId, Long categoryId, String categoryCode, String recordCode,
+    public Long open(long tenantId, Long categoryId, String categoryCode, String recordCode,
                      String name, String level, String content, long deviceId, long locationId,
                      String triggerValue, String thresholdValue, String pointCode, Long ruleId) {
         if (deviceId <= 0) {
             throw new ServiceException(400, "告警缺少设备，不记");
         }
+        Long[] written = new Long[1];
         inTenant(tenantId, () -> {
             EntityRespDTO device = requireDevice(deviceId);
             List<AlarmOwnershipCopy.Hop> hops = ownershipHops();
@@ -94,36 +140,52 @@ public class AlarmRecordWriter {
                     AlarmOwnershipCopy.fromDevice(device.getBaseFields(), device.getCustomFields(), hops),
                     "不记告警");
             Long typeId = resolveType(categoryId, categoryCode);
-            EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmTypeCatalog.DIRECTORY);
+            EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmFieldCodes.DIRECTORY);
             Map<String, Object> fields = fields(level, content, deviceId, locationText(places), triggerValue, thresholdValue, pointCode,
                     AlarmTypeCatalog.HANDLING_OPEN, ruleId);
-            String traceCode = alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_TRACE);
-            String reviewCode = alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_REVIEW);
             Long recordId;
             if (existing != null && existing.getId() != null) {
-                fields.put(traceCode, appendTrace(text(existing.getCustomFields(), traceCode), "再次出现。状态改为未处理。"));
-                String previousReview = text(existing.getCustomFields(), reviewCode);
-                fields.put(reviewCode, previousReview.isBlank()
+                fields.put(AlarmFieldCodes.HANDLING_TRACE,
+                        appendTrace(text(existing.getCustomFields(), AlarmFieldCodes.HANDLING_TRACE), "再次出现。状态改为未处理。"));
+                String previousReview = text(existing.getCustomFields(), AlarmFieldCodes.REVIEW_STATUS);
+                fields.put(AlarmFieldCodes.REVIEW_STATUS, previousReview.isBlank()
                         ? AlarmTypeCatalog.REVIEW_PENDING
                         : previousReview);
                 rewrite(existing.getId(), name, recordCode, fields, existing);
                 recordId = existing.getId();
             } else {
-                fields.put(traceCode, traceLine("产生。"));
-                fields.put(reviewCode, AlarmTypeCatalog.REVIEW_PENDING);
-                EntityCreateReqVO request = new EntityCreateReqVO();
-                request.setRegistryCode(AlarmTypeCatalog.DIRECTORY);
-                Map<String, Object> baseFields = new LinkedHashMap<>();
-                baseFields.put("entityTypeCode", AlarmTypeCatalog.DIRECTORY);
-                baseFields.put("modelId", alarmCatalogEnsure.modelId());
-                baseFields.put("name", clip(name));
-                baseFields.put("code", recordCode);
-                baseFields.put("status", 1);
-                AlarmOwnershipCopy.writeRefs(baseFields, refsOf(places));
-                request.setBaseFields(baseFields);
-                request.setCustomFields(fields);
-                recordId = entityService.create(request);
-                entityCategoryRelationService.associate(recordId, typeId, AlarmTypeCatalog.DIRECTORY);
+                Long recentId = recentOpenId(deviceId, typeId);
+                EntityRespDTO recent = recentId == null
+                        ? null
+                        : entityRpcFacadeService.get(recentId, AlarmFieldCodes.DIRECTORY);
+                if (recent != null && recent.getId() != null) {
+                    fields.put(AlarmFieldCodes.HANDLING_TRACE,
+                            appendTrace(text(recent.getCustomFields(), AlarmFieldCodes.HANDLING_TRACE),
+                                    "再次出现。状态改为未处理。"));
+                    String previousReview = text(recent.getCustomFields(), AlarmFieldCodes.REVIEW_STATUS);
+                    fields.put(AlarmFieldCodes.REVIEW_STATUS, previousReview.isBlank()
+                            ? AlarmTypeCatalog.REVIEW_PENDING
+                            : previousReview);
+                    String keptCode = text(recent.getBaseFields(), "code");
+                    rewrite(recent.getId(), name, keptCode.isBlank() ? recordCode : keptCode, fields, recent);
+                    recordId = recent.getId();
+                } else {
+                    fields.put(AlarmFieldCodes.HANDLING_TRACE, traceLine(openedTrace(ruleId)));
+                    fields.put(AlarmFieldCodes.REVIEW_STATUS, AlarmTypeCatalog.REVIEW_PENDING);
+                    EntityCreateReqVO request = new EntityCreateReqVO();
+                    request.setRegistryCode(AlarmFieldCodes.DIRECTORY);
+                    Map<String, Object> baseFields = new LinkedHashMap<>();
+                    baseFields.put("entityTypeCode", AlarmFieldCodes.DIRECTORY);
+                    baseFields.put("modelId", alarmModelId());
+                    baseFields.put("name", clip(name));
+                    baseFields.put("code", recordCode);
+                    baseFields.put("status", 1);
+                    AlarmOwnershipCopy.writeRefs(baseFields, refsOf(places));
+                    request.setBaseFields(baseFields);
+                    request.setCustomFields(fields);
+                    recordId = entityService.create(request);
+                    entityCategoryRelationService.associate(recordId, typeId, AlarmFieldCodes.DIRECTORY);
+                }
             }
             Long topicRuleId = alarmRuleId(ruleId);
             if (topicRuleId != null) {
@@ -133,36 +195,37 @@ public class AlarmRecordWriter {
                         AlarmTypeCatalog.PHASE_RAISED,
                         eventFacts(level, content, deviceId, places, triggerValue, thresholdValue, pointCode));
             }
+            written[0] = recordId;
         });
+        if (written[0] == null) {
+            throw new ServiceException(500, "告警没有写入告警目录");
+        }
+        return written[0];
     }
 
     /**
-     * 告警消除。先把记录改成已关闭，再按消除去对联动。
+     * 告警消除。经业务操作 signal_close 写成「已处理」（与人工路径统一），再按消除去对联动。
      * ruleId 是这次消除的告警规则。没有规则编号时只关记录，不对联动。
      */
     @Transactional(rollbackFor = Exception.class)
     public void close(long tenantId, String recordCode, Long ruleId) {
         inTenant(tenantId, () -> {
-            EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmTypeCatalog.DIRECTORY);
+            EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmFieldCodes.DIRECTORY);
             if (existing == null || existing.getId() == null) {
                 throw new ServiceException(404, "没有找到要关闭的告警");
             }
-            String handlingCode = alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_HANDLING);
+            businessOperationService.executeInternal(
+                    AlarmFieldCodes.DIRECTORY, existing.getId(), SIGNAL_CLOSE, Map.of());
+            EntityRespDTO updated = entityRpcFacadeService.getByCode(recordCode, AlarmFieldCodes.DIRECTORY);
             Map<String, Object> fields = new LinkedHashMap<>();
-            if (existing.getCustomFields() != null) {
-                fields.putAll(existing.getCustomFields());
+            if (updated != null && updated.getCustomFields() != null) {
+                fields.putAll(updated.getCustomFields());
             }
-            fillStoredAlarmFields(existing, fields);
-            fields.put(handlingCode, alarmCatalogEnsure.fit(AlarmTypeCatalog.FIELD_HANDLING, AlarmTypeCatalog.HANDLING_CLOSED));
-            String traceCode = alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_TRACE);
-            fields.put(traceCode, appendTrace(text(fields, traceCode), "关闭。状态改为已处理。"));
-            String name = text(existing.getBaseFields(), "name");
-            rewrite(existing.getId(), name, recordCode, fields, existing);
+            fillStoredAlarmFields(updated == null ? existing : updated, fields);
             publishClear(tenantId, existing, fields, ruleId);
         });
     }
 
-    /** 消除与事件 outbox 同事务写入。没有规则编号的历史记录只关闭，不编事件主题。 */
     private void publishClear(long tenantId, EntityRespDTO existing, Map<String, Object> fields, Long ruleId) {
         Long topicRuleId = alarmRuleId(ruleId);
         if (topicRuleId == null) {
@@ -171,8 +234,7 @@ public class AlarmRecordWriter {
         List<NamedPlace> places = namedPlaces(
                 AlarmOwnershipCopy.fromStored(existing.getBaseFields(), ownershipHops(), "告警消除没有填写"),
                 "不能发布事件");
-        Long equipmentId = FacilityOwningFieldCodes.extractId(
-                fields.get(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_DEVICE)));
+        Long equipmentId = FacilityOwningFieldCodes.extractId(fields.get(AlarmFieldCodes.DEVICE));
         if (equipmentId == null) {
             throw new ServiceException(400, "告警消除没有来源设备，不能发布事件");
         }
@@ -182,10 +244,6 @@ public class AlarmRecordWriter {
                 AlarmTypeCatalog.PHASE_CLEARED, eventFactsFromStored(fields, places));
     }
 
-    /**
-     * 低于这一侧的信号键是规则编号的相反数，用来和高于共用一条规则时分开记账。
-     * 发布事件仍用告警规则本身的编号去解析主题。
-     */
     private static Long alarmRuleId(Long signalKey) {
         if (signalKey == null || signalKey == 0L) {
             return null;
@@ -193,31 +251,12 @@ public class AlarmRecordWriter {
         return Math.abs(signalKey);
     }
 
-    /**
-     * 告警设备和位置写在专用列里，详情读到基础字段。消除时要把这些格补进这一份，不能只看扩展字段。
-     */
     private void fillStoredAlarmFields(EntityRespDTO existing, Map<String, Object> fields) {
         if (existing.getBaseFields() == null) {
             return;
         }
-        for (String name : List.of(
-                AlarmTypeCatalog.FIELD_DEVICE,
-                AlarmTypeCatalog.FIELD_LOCATION,
-                AlarmTypeCatalog.FIELD_LEVEL,
-                AlarmTypeCatalog.FIELD_CONTENT,
-                AlarmTypeCatalog.FIELD_POINT,
-                AlarmTypeCatalog.FIELD_TRIGGER,
-                AlarmTypeCatalog.FIELD_THRESHOLD,
-                AlarmTypeCatalog.FIELD_HANDLING,
-                AlarmTypeCatalog.FIELD_TRACE,
-                AlarmTypeCatalog.FIELD_REVIEW,
-                AlarmTypeCatalog.FIELD_CAUSE,
-                AlarmTypeCatalog.FIELD_CONSEQUENCE,
-                AlarmTypeCatalog.FIELD_ACTION,
-                AlarmTypeCatalog.FIELD_RESPONSE_TIME,
-                AlarmTypeCatalog.FIELD_SHELF_UNTIL)) {
-            String code = alarmCatalogEnsure.fieldCode(name);
-            if (code == null || code.isBlank() || fields.get(code) != null) {
+        for (String code : STORED_ALARM_FIELDS) {
+            if (fields.get(code) != null) {
                 continue;
             }
             Object value = existing.getBaseFields().get(code);
@@ -229,25 +268,20 @@ public class AlarmRecordWriter {
 
     private Map<String, Object> eventFactsFromStored(Map<String, Object> fields, List<NamedPlace> places) {
         Map<String, Object> event = new LinkedHashMap<>();
-        Long deviceId = FacilityOwningFieldCodes.extractId(
-                fields.get(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_DEVICE)));
+        Long deviceId = FacilityOwningFieldCodes.extractId(fields.get(AlarmFieldCodes.DEVICE));
         if (deviceId == null) {
             throw new ServiceException(400, "告警消除没有设备，不能发布事件");
         }
         event.put("device", namedRef(deviceId, "equipment", "告警事件没有设备名称，不发"));
         putPlaceFacts(event, places);
-        copyFact(event, "level", fields, AlarmTypeCatalog.FIELD_LEVEL);
-        copyFact(event, "content", fields, AlarmTypeCatalog.FIELD_CONTENT);
-        copyFact(event, "pointCode", fields, AlarmTypeCatalog.FIELD_POINT);
-        copyFact(event, "triggerValue", fields, AlarmTypeCatalog.FIELD_TRIGGER);
-        copyFact(event, "thresholdValue", fields, AlarmTypeCatalog.FIELD_THRESHOLD);
+        copyFact(event, "level", fields, AlarmFieldCodes.LEVEL);
+        copyFact(event, "content", fields, AlarmFieldCodes.CONTENT);
+        copyFact(event, "pointCode", fields, AlarmFieldCodes.POINT);
+        copyFact(event, "triggerValue", fields, AlarmFieldCodes.TRIGGER_VALUE);
+        copyFact(event, "thresholdValue", fields, AlarmFieldCodes.THRESHOLD);
         return event;
     }
 
-    /**
-     * 人在这条告警上填了还没到的搁置时间。到点之前不再报出来。
-     * 没有这条记录，或时间已过，返回 false，调用方照常记账。
-     */
     public boolean shelved(long tenantId, String recordCode) {
         AtomicBoolean held = new AtomicBoolean(false);
         try {
@@ -259,9 +293,72 @@ public class AlarmRecordWriter {
     }
 
     /**
-     * 同一台设备上，这条规则的告警还开着。已处理的不算开着。
-     * 没有记录则返回 false。
+     * 人在告警服务上确认、处理或关闭一条目录记录。
+     * 只允许目录上已经有的 mark_handling、close。旧告警表里的行不从这里改。
      */
+    @Transactional(rollbackFor = Exception.class)
+    public void operate(long tenantId, long entityId, String operationCode, String note) {
+        if (!MARK_HANDLING.equals(operationCode) && !HUMAN_CLOSE.equals(operationCode)) {
+            throw new ServiceException(400, "这个告警操作不在目录上");
+        }
+        inTenant(tenantId, () -> {
+            Map<String, Object> inputs = new LinkedHashMap<>();
+            if (note != null && !note.isBlank()) {
+                inputs.put("note", note.trim());
+            }
+            businessOperationService.executeInternal(
+                    AlarmFieldCodes.DIRECTORY, entityId, operationCode, inputs);
+        });
+    }
+
+    /**
+     * 信号消除。先关点位规则那条稳定编号，再关脉络里写了同一信号键的目录记录。
+     * 没有对应记录时返回 false，不新开、不改旧告警表。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean closeBySignal(long tenantId, long deviceId, long ruleId) {
+        if (deviceId <= 0 || ruleId == 0L) {
+            return false;
+        }
+        String stable = "alarm-open-" + deviceId + "-" + ruleId;
+        boolean closed = false;
+        if (stillOpen(tenantId, stable)) {
+            close(tenantId, stable, ruleId);
+            closed = true;
+        }
+        String coded = findOpenCodeBySignal(tenantId, deviceId, ruleId);
+        if (coded != null && !coded.isBlank() && !coded.equals(stable)) {
+            close(tenantId, coded, ruleId);
+            closed = true;
+        }
+        return closed;
+    }
+
+    /**
+     * 某一级别里，超过指定分钟仍是未处理、且还没写过超时提醒的目录记录。
+     * 每条走业务操作 remind_overdue，处理状态保持未处理。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public List<AlarmCatalogRemindItemDTO> remindOverdue(long tenantId, String level, Integer olderThanMinutes) {
+        if (level == null || level.isBlank() || olderThanMinutes == null || olderThanMinutes <= 0) {
+            throw new ServiceException(400, "超时提醒要带级别和分钟数");
+        }
+        List<AlarmCatalogRemindItemDTO> reminded = new ArrayList<>();
+        inTenant(tenantId, () -> {
+            LocalDateTime deadline = LocalDateTime.now(CLOCK).minusMinutes(olderThanMinutes);
+            for (AlarmCatalogRemindItemDTO item : queryOverdue(level.trim(), deadline)) {
+                try {
+                    businessOperationService.executeInternal(
+                            AlarmFieldCodes.DIRECTORY, item.getId(), REMIND_OVERDUE, Map.of());
+                    reminded.add(item);
+                } catch (RuntimeException ex) {
+                    log.warn("告警 {} 超时提醒没有写上：{}", item.getId(), ex.getMessage());
+                }
+            }
+        });
+        return reminded;
+    }
+
     public boolean stillOpen(long tenantId, String recordCode) {
         AtomicBoolean open = new AtomicBoolean(false);
         try {
@@ -273,21 +370,21 @@ public class AlarmRecordWriter {
     }
 
     private boolean shelfStillAhead(String recordCode) {
-        EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmTypeCatalog.DIRECTORY);
+        EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmFieldCodes.DIRECTORY);
         if (existing == null) {
             return false;
         }
-        String raw = text(existing.getCustomFields(), alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_SHELF_UNTIL));
+        String raw = text(existing.getCustomFields(), AlarmFieldCodes.SHELVED_UNTIL);
         LocalDateTime until = parseShelf(raw);
         return until != null && until.isAfter(LocalDateTime.now(CLOCK));
     }
 
     private boolean recordStillOpen(String recordCode) {
-        EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmTypeCatalog.DIRECTORY);
+        EntityRespDTO existing = entityRpcFacadeService.getByCode(recordCode, AlarmFieldCodes.DIRECTORY);
         if (existing == null || existing.getId() == null) {
             return false;
         }
-        String handling = text(existing.getCustomFields(), alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_HANDLING));
+        String handling = text(existing.getCustomFields(), AlarmFieldCodes.HANDLING_STATUS);
         return !AlarmTypeCatalog.HANDLING_CLOSED.equals(handling) && !"已处理".equals(handling);
     }
 
@@ -308,13 +405,10 @@ public class AlarmRecordWriter {
         }
         return null;
     }
-    /**
-     * 读告警目录当前的归属声明。没声明就返回空，告警不带归属。
-     * 名称用指向的那本目录的名称。目录没有名称时用目录编码，仍不猜字段。
-     */
+
     private List<AlarmOwnershipCopy.Hop> ownershipHops() {
         List<AlarmOwnershipCopy.Hop> hops = new ArrayList<>();
-        for (CatalogOwnershipDO row : catalogOwnershipQueryService.listByRegistryCode(AlarmTypeCatalog.DIRECTORY)) {
+        for (CatalogOwnershipDO row : catalogOwnershipQueryService.listByRegistryCode(AlarmFieldCodes.DIRECTORY)) {
             if (row == null || row.getFieldCode() == null || row.getFieldCode().isBlank()
                     || row.getTargetRegistryCode() == null || row.getTargetRegistryCode().isBlank()) {
                 continue;
@@ -338,7 +432,6 @@ public class AlarmRecordWriter {
         return device;
     }
 
-    /** 给抄到的每条归属补上名称。没有名称就不记、不发。 */
     private List<NamedPlace> namedPlaces(List<AlarmOwnershipCopy.Ref> refs, String failure) {
         List<NamedPlace> named = new ArrayList<>();
         for (AlarmOwnershipCopy.Ref ref : refs) {
@@ -363,10 +456,6 @@ public class AlarmRecordWriter {
         return text.toString();
     }
 
-    /**
-     * 事件表上原有的场站列。抄过来的字段编码正好是 facility_id 时才有值，给已经保存的主题名字用。
-     * 没有这一栏就返回 0，列里空着。归属以载荷里的引用为准。
-     */
     private static long facilityColumn(List<NamedPlace> places) {
         for (NamedPlace place : places) {
             if ("facility_id".equals(place.ref().fieldCode())) {
@@ -387,7 +476,7 @@ public class AlarmRecordWriter {
     private Long resolveType(Long categoryId, String categoryCode) {
         if (categoryId != null && categoryId > 0) {
             CategoryDO category = categoryMapper.selectById(categoryId);
-            if (category == null || !AlarmTypeCatalog.DIRECTORY.equals(category.getCategoryTypeCode())) {
+            if (category == null || !AlarmFieldCodes.DIRECTORY.equals(category.getCategoryTypeCode())) {
                 throw new ServiceException(400, "告警类型不在告警目录里");
             }
             return category.getId();
@@ -395,7 +484,27 @@ public class AlarmRecordWriter {
         if (categoryCode == null || categoryCode.isBlank()) {
             throw new ServiceException(400, "告警缺少类型，不记");
         }
-        return alarmCatalogEnsure.categoryId(categoryCode);
+        return categoryIdByCode(categoryCode.trim());
+    }
+
+    private Long categoryIdByCode(String code) {
+        List<CategoryDO> rows = categoryMapper.selectByCategoryTypeCode(AlarmFieldCodes.DIRECTORY);
+        if (rows != null) {
+            for (CategoryDO row : rows) {
+                if (row != null && code.equals(row.getCode()) && row.getId() != null) {
+                    return row.getId();
+                }
+            }
+        }
+        throw new ServiceException(500, "告警目录没有类型「" + code + "」");
+    }
+
+    private Long alarmModelId() {
+        ModelDO model = modelMapper.selectByCode(AlarmModelCodes.ALARM_RECORD);
+        if (model == null || model.getId() == null) {
+            throw new ServiceException(500, "告警目录还没有型号「" + AlarmModelCodes.ALARM_RECORD + "」");
+        }
+        return model.getId();
     }
 
     private Map<String, Object> eventFacts(
@@ -413,9 +522,6 @@ public class AlarmRecordWriter {
         return event;
     }
 
-    /**
-     * 主题内容里的引用。编号给人下拉选，名称在发出时写好，人不用再查点位编码。
-     */
     static Map<String, Object> namedEntityRef(String entityTypeCode, long id, String name) {
         if (entityTypeCode == null || entityTypeCode.isBlank() || id <= 0
                 || name == null || name.isBlank()) {
@@ -446,55 +552,43 @@ public class AlarmRecordWriter {
         }
     }
 
-    private void copyFact(Map<String, Object> event, String key, Map<String, Object> fields, String fieldName) {
-        putFact(event, key, text(fields, alarmCatalogEnsure.fieldCode(fieldName)));
+    private static void copyFact(Map<String, Object> event, String key, Map<String, Object> fields, String fieldCode) {
+        putFact(event, key, text(fields, fieldCode));
     }
 
     private Map<String, Object> fields(String level, String content, long deviceId, String locationText,
                                        String triggerValue, String thresholdValue, String pointCode, String handling,
                                        Long ruleId) {
         Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_LEVEL),
-                alarmCatalogEnsure.fit(AlarmTypeCatalog.FIELD_LEVEL, level));
-        fields.put(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_CONTENT), textOrEmpty(content));
-        fields.put(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_DEVICE), Long.toString(deviceId));
-        fields.put(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_LOCATION), locationText);
-        fields.put(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_TRIGGER), textOrEmpty(triggerValue));
-        fields.put(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_THRESHOLD), textOrEmpty(thresholdValue));
-        fields.put(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_POINT), textOrEmpty(pointCode));
-        fields.put(alarmCatalogEnsure.fieldCode(AlarmTypeCatalog.FIELD_HANDLING),
-                alarmCatalogEnsure.fit(AlarmTypeCatalog.FIELD_HANDLING, handling));
+        fields.put(AlarmFieldCodes.LEVEL, textOrEmpty(level));
+        fields.put(AlarmFieldCodes.CONTENT, textOrEmpty(content));
+        fields.put(AlarmFieldCodes.DEVICE, Long.toString(deviceId));
+        fields.put(AlarmFieldCodes.LOCATION, locationText);
+        fields.put(AlarmFieldCodes.TRIGGER_VALUE, textOrEmpty(triggerValue));
+        fields.put(AlarmFieldCodes.THRESHOLD, textOrEmpty(thresholdValue));
+        fields.put(AlarmFieldCodes.POINT, textOrEmpty(pointCode));
+        fields.put(AlarmFieldCodes.HANDLING_STATUS, textOrEmpty(handling));
         copyRuleHelp(fields, ruleId);
         return fields;
     }
 
-    /** 四项的原文在告警规则上。这里只抄当时写下的字。没有规则、或规则上是空的，告警上就空着。联动也按规则上的原文抄。 */
     private void copyRuleHelp(Map<String, Object> fields, Long ruleId) {
         EntityRespDTO rule = ruleId == null || ruleId <= 0
                 ? null
-                : entityRpcFacadeService.get(ruleId, AlarmRuleCatalogEnsure.DIRECTORY);
+                : entityRpcFacadeService.get(ruleId, AlarmRuleFieldCodes.DIRECTORY);
         Map<String, Object> source = rule == null ? null : rule.getCustomFields();
-        for (String name : List.of(
-                AlarmTypeCatalog.FIELD_CAUSE,
-                AlarmTypeCatalog.FIELD_CONSEQUENCE,
-                AlarmTypeCatalog.FIELD_ACTION,
-                AlarmTypeCatalog.FIELD_RESPONSE_TIME)) {
-            String code = alarmCatalogEnsure.fieldCode(name);
+        for (String code : RULE_HELP_FIELDS) {
             fields.put(code, text(source, code));
         }
     }
 
-    /**
-     * 改已有告警。名称、编号、状态按这次结果写。
-     * 所属场站或所属管线段用这条告警上已经记下的，原样再提交。
-     */
     private void rewrite(Long id, String name, String recordCode, Map<String, Object> fields, EntityRespDTO existing) {
         EntityUpdateReqVO request = new EntityUpdateReqVO();
         request.setId(id);
-        request.setRegistryCode(AlarmTypeCatalog.DIRECTORY);
+        request.setRegistryCode(AlarmFieldCodes.DIRECTORY);
         Map<String, Object> baseFields = new LinkedHashMap<>();
-        baseFields.put("entityTypeCode", AlarmTypeCatalog.DIRECTORY);
-        baseFields.put("modelId", alarmCatalogEnsure.modelId());
+        baseFields.put("entityTypeCode", AlarmFieldCodes.DIRECTORY);
+        baseFields.put("modelId", alarmModelId());
         baseFields.put("name", clip(name));
         baseFields.put("code", recordCode);
         baseFields.put("status", 1);
@@ -502,10 +596,10 @@ public class AlarmRecordWriter {
                 existing == null ? null : existing.getBaseFields(), ownershipHops(), "这条告警没有填写"));
         request.setBaseFields(baseFields);
         request.setCustomFields(fields);
-        entityService.update(request);
+        // 再次出现会改处理状态；业务操作接管后须走 updateByOperation，避免被默认「修改」拦住。
+        entityService.updateByOperation(request);
     }
 
-    /** 事件载荷里的位置名称，以及按声明抄过来的归属引用。 */
     private static void putPlaceFacts(Map<String, Object> event, List<NamedPlace> places) {
         if (places.isEmpty()) {
             return;
@@ -571,7 +665,6 @@ public class AlarmRecordWriter {
         return value == null ? "" : value;
     }
 
-    /** 脉络追加一行。已有内容留着，不覆盖。 */
     private static String appendTrace(String previous, String what) {
         String line = traceLine(what);
         if (previous == null || previous.isBlank()) {
@@ -582,6 +675,101 @@ public class AlarmRecordWriter {
 
     private static String traceLine(String what) {
         return LocalDateTime.now(CLOCK).format(CLOCK_TEXT) + " " + what;
+    }
+
+    /** 新开一条时写上信号键，消除时才能按设备和规则找到这条，而不另造字段。 */
+    private static String openedTrace(Long ruleId) {
+        if (ruleId == null || ruleId == 0L) {
+            return "产生。";
+        }
+        return "产生。信号键 " + ruleId + "。";
+    }
+
+    /**
+     * 五分钟内、同一设备、同一告警分类、还没处理完的目录记录。
+     * 没有就返回 null，调用方照常新建。不读旧告警表。
+     */
+    private Long recentOpenId(long deviceId, long categoryId) {
+        String alarmTable = entityTableNameHandler.resolvePhysicalTableName(AlarmFieldCodes.DIRECTORY);
+        String relationTable = TenantPhysicalTableNames.requirePhysical("dynamic_entity_category_relation");
+        requireSafeTable(alarmTable);
+        requireSafeTable(relationTable);
+        LocalDateTime start = LocalDateTime.now(CLOCK).minusMinutes(SUPPRESSION_WINDOW_MINUTES);
+        List<Long> ids = jdbcTemplate.query(
+                "SELECT e.id FROM " + alarmTable + " e"
+                        + " WHERE e.deleted = false"
+                        + " AND e.custom_fields->>'alarm_device' = ?"
+                        + " AND COALESCE(e.custom_fields->>'alarm_handling_status','') NOT IN ('已处理','已关闭')"
+                        + " AND e.create_time >= ?"
+                        + " AND EXISTS (SELECT 1 FROM " + relationTable + " r"
+                        + " WHERE r.deleted = false AND r.entity_id = e.id"
+                        + " AND r.category_id = ? AND r.entity_type_code = 'alarm')"
+                        + " ORDER BY e.create_time DESC LIMIT 1",
+                (rs, row) -> rs.getLong(1),
+                Long.toString(deviceId),
+                java.sql.Timestamp.valueOf(start),
+                categoryId);
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    private String findOpenCodeBySignal(long tenantId, long deviceId, long ruleId) {
+        String[] found = new String[1];
+        inTenant(tenantId, () -> {
+            String alarmTable = entityTableNameHandler.resolvePhysicalTableName(AlarmFieldCodes.DIRECTORY);
+            requireSafeTable(alarmTable);
+            List<String> codes = jdbcTemplate.query(
+                    "SELECT e.code FROM " + alarmTable + " e"
+                            + " WHERE e.deleted = false"
+                            + " AND e.custom_fields->>'alarm_device' = ?"
+                            + " AND COALESCE(e.custom_fields->>'alarm_handling_status','') NOT IN ('已处理','已关闭')"
+                            + " AND e.custom_fields->>'alarm_handling_trace' LIKE ?"
+                            + " ORDER BY e.create_time DESC LIMIT 1",
+                    (rs, row) -> rs.getString(1),
+                    Long.toString(deviceId),
+                    "%信号键 " + ruleId + "。%");
+            if (!codes.isEmpty()) {
+                found[0] = codes.get(0);
+            }
+        });
+        return found[0];
+    }
+
+    private List<AlarmCatalogRemindItemDTO> queryOverdue(String level, LocalDateTime deadline) {
+        String alarmTable = entityTableNameHandler.resolvePhysicalTableName(AlarmFieldCodes.DIRECTORY);
+        requireSafeTable(alarmTable);
+        return jdbcTemplate.query(
+                "SELECT e.id, e.code, e.name, e.create_time,"
+                        + " e.custom_fields->>'alarm_content',"
+                        + " e.custom_fields->>'alarm_device',"
+                        + " e.custom_fields->>'alarm_location'"
+                        + " FROM " + alarmTable + " e"
+                        + " WHERE e.deleted = false"
+                        + " AND e.custom_fields->>'alarm_handling_status' = '未处理'"
+                        + " AND e.custom_fields->>'alarm_level' = ?"
+                        + " AND e.create_time <= ?"
+                        + " AND COALESCE(e.custom_fields->>'alarm_handling_trace','') NOT LIKE '%超时提醒%'"
+                        + " ORDER BY e.create_time",
+                (rs, row) -> {
+                    AlarmCatalogRemindItemDTO item = new AlarmCatalogRemindItemDTO();
+                    item.setId(rs.getLong(1));
+                    item.setCode(rs.getString(2));
+                    item.setName(rs.getString(3));
+                    java.sql.Timestamp created = rs.getTimestamp(4);
+                    item.setCreateTime(created == null ? null : created.toLocalDateTime());
+                    item.setContent(rs.getString(5));
+                    item.setDevice(rs.getString(6));
+                    item.setLocation(rs.getString(7));
+                    item.setLevel(level);
+                    return item;
+                },
+                level,
+                java.sql.Timestamp.valueOf(deadline));
+    }
+
+    private static void requireSafeTable(String table) {
+        if (table == null || !table.matches("[A-Za-z][A-Za-z0-9_]*")) {
+            throw new ServiceException(500, "告警表名不可用");
+        }
     }
 
     private static String clip(String name) {

@@ -40,6 +40,8 @@
         <module>cheers-work-order-server</module>
         <module>cheers-maintenance-api</module>
         <module>cheers-maintenance-server</module>
+        <module>cheers-meeting-api</module>
+        <module>cheers-meeting-server</module>
     </modules>
     <artifactId>cheers-business-middle-platform</artifactId>
     <packaging>pom</packaging>

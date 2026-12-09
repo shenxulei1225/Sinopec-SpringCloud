@@ -14,6 +14,8 @@ import cn.cheers.x.inspection.task.service.execution.openrun.PatrolOpenRunMateri
 import cn.cheers.x.inspection.task.service.execution.scheduleboard.PatrolReservationAutoStartScheduler;
 import cn.cheers.x.inspection.task.service.execution.steptree.TaskStepTreeGenerateService;
 import cn.cheers.x.inspection.task.model.task.InspectionContent;
+import cn.cheers.x.inspection.task.model.task.ExecutionDeviceBinding;
+import cn.cheers.x.inspection.task.service.task.Go2RtcStreamRegistrar;
 import cn.cheers.x.inspection.task.service.task.PatrolTaskDraft;
 import cn.cheers.x.inspection.task.controller.admin.vo.task.InspectionTaskUpdateReqVO;
 import cn.cheers.x.inspection.task.service.task.PatrolTaskEntityStore;
@@ -94,6 +96,9 @@ class PatrolRouteFacadeServiceTest {
     private PatrolOpenRunMaterializeService patrolOpenRunMaterializeService;
 
     @Mock
+    private Go2RtcStreamRegistrar go2RtcStreamRegistrar;
+
+    @Mock
     private PatrolMissionTranslateService patrolMissionTranslateService;
 
     @Mock
@@ -120,6 +125,7 @@ class PatrolRouteFacadeServiceTest {
         ReflectionTestUtils.setField(facadeService, "runtimeSlotWriteApi", runtimeSlotWriteApi);
         ReflectionTestUtils.setField(facadeService, "patrolTaskEntityStore", patrolTaskEntityStore);
         ReflectionTestUtils.setField(facadeService, "patrolOpenRunMaterializeService", patrolOpenRunMaterializeService);
+        ReflectionTestUtils.setField(facadeService, "go2RtcStreamRegistrar", go2RtcStreamRegistrar);
         ReflectionTestUtils.setField(facadeService, "patrolMissionTranslateService", patrolMissionTranslateService);
         ReflectionTestUtils.setField(facadeService, "taskStepTreeGenerateService", taskStepTreeGenerateService);
         ReflectionTestUtils.setField(facadeService, "patrolReservationAutoStartScheduler", patrolReservationAutoStartScheduler);
@@ -300,6 +306,26 @@ class PatrolRouteFacadeServiceTest {
         when(patrolTaskEntityStore.require(TASK_ID)).thenReturn(draftWithoutRoute());
         assertThrows(ServiceException.class, () -> facadeService.previewOrchestration(reqVO));
         verify(scheduleRunApi, never()).run(any());
+    }
+
+    @Test
+    @DisplayName("commit：流媒体没开时不改任务")
+    void commitOrchestration_mediaOffline_stopsBeforeWriting() {
+        PatrolOrchestrationRunReqVO reqVO = orchestrationReq();
+        PatrolOrchestrationRunReqVO.WizardPage page = new PatrolOrchestrationRunReqVO.WizardPage();
+        ExecutionDeviceBinding binding = new ExecutionDeviceBinding();
+        binding.setProtocolCode("robot-ws");
+        page.setExecutionDeviceBinding(binding);
+        reqVO.setPage(page);
+        org.mockito.Mockito.doThrow(new ServiceException(400, "流媒体网关连不上，不能登记收流名字"))
+                .when(go2RtcStreamRegistrar).requireOnline();
+
+        ServiceException ex = assertThrows(ServiceException.class, () -> facadeService.commitOrchestration(reqVO));
+
+        assertEquals("流媒体网关连不上，不能登记收流名字", ex.getMessage());
+        verify(patrolTaskEntityStore, never()).updateDraft(any());
+        verify(patrolOpenRunMaterializeService, never()).materializeAllSlots(any(), any());
+        verify(runtimeSlotWriteApi, never()).releaseUnfinished(any());
     }
 
     @Test

@@ -34,6 +34,7 @@
         <!-- 机器人/无人机对接：通讯层 + 协议对接层（不接任务编排） -->
         <module>cheers-device-protocol-gateway</module>
         <module>cheers-inspection-task</module>
+        <module>cheers-emergency-command</module>
         <!-- twin-server 编译依赖 cheers-nats-api -->
         <module>cheers-nats</module>
         <module>cheers-twin</module>

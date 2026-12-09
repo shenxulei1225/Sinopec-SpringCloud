@@ -1,13 +1,16 @@
 package cn.cheers.x.alarm.service;
 
+import cn.cheers.x.framework.common.pojo.CommonResult;
+import cn.cheers.x.framework.tenant.core.context.TenantContextHolder;
 import cn.cheers.x.framework.test.core.ut.BaseDbUnitTest;
+import cn.cheers.x.module.dynamicbusiness.api.alarm.AlarmCatalogWriteRpcApi;
 import cn.cheers.x.alarm.config.AlarmTestConfiguration;
 import cn.cheers.x.alarm.config.AlarmTestDataBuilder;
 import cn.cheers.x.alarm.controller.admin.vo.alarm.*;
 import cn.cheers.x.alarm.controller.admin.vo.type.AlarmTypeEntityVO;
 import cn.cheers.x.alarm.dal.dataobject.AlarmDO;
 import cn.cheers.x.alarm.dal.mysql.AlarmAttachmentMapper;
-import cn.cheers.x.alarm.dal.mysql.AlarmMapper;
+import cn.cheers.x.alarm.service.alarm.AlarmCatalogReader;
 import cn.cheers.x.alarm.enums.*;
 import cn.cheers.x.alarm.service.alarm.AlarmServiceImpl;
 import cn.cheers.x.alarm.service.audit.AlarmAuditService;
@@ -23,7 +26,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
 import jakarta.annotation.Resource;
-import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -46,8 +49,8 @@ public class AlarmServiceTest extends BaseDbUnitTest {
     @Resource
     private AlarmServiceImpl alarmService;
 
-    @Resource
-    private AlarmMapper alarmMapper;
+    @MockitoBean
+    private AlarmCatalogReader alarmCatalogReader;
 
     @Resource
     private AlarmAttachmentMapper alarmAttachmentMapper;
@@ -67,6 +70,11 @@ public class AlarmServiceTest extends BaseDbUnitTest {
     @MockitoBean
     private AlarmWebSocketService alarmWebSocketService;
 
+    @MockitoBean
+    private AlarmCatalogWriteRpcApi alarmCatalogWriteRpcApi;
+
+    private static final Long CATALOG_ID = 88L;
+
     @BeforeEach
     void setUp() {
         // 配置 AlarmTypeService Mock
@@ -82,6 +90,10 @@ public class AlarmServiceTest extends BaseDbUnitTest {
         // 配置 Redis Mock - 返回递增序号
         ValueOperations<String, String> valueOps = stringRedisTemplate.opsForValue();
         when(valueOps.increment(anyString())).thenReturn(1L);
+        TenantContextHolder.setTenantId(1L);
+        when(alarmCatalogWriteRpcApi.open(any())).thenReturn(CommonResult.success(88L));
+        when(alarmCatalogWriteRpcApi.operate(any())).thenReturn(CommonResult.success(true));
+        when(alarmCatalogWriteRpcApi.signalClose(any())).thenReturn(CommonResult.success(false));
     }
 
     // ========== 告警触发测试 ==========
@@ -97,66 +109,41 @@ public class AlarmServiceTest extends BaseDbUnitTest {
         
         // 验证
         assertNotNull(result);
-        assertNotNull(result.getId());
+        assertEquals(88L, result.getId());
         assertNotNull(result.getAlarmCode());
         assertEquals(AlarmStatusEnum.PENDING.getStatus(), result.getAlarmStatus());
         assertEquals(AlarmSourceEnum.SYSTEM.getSource(), result.getAlarmSource());
         assertEquals(reqVO.getAlarmLevel(), result.getAlarmLevel());
         assertEquals(reqVO.getDeviceId(), result.getDeviceId());
-        
-        // 验证数据库
-        AlarmDO savedAlarm = alarmMapper.selectById(result.getId());
-        assertNotNull(savedAlarm);
-        assertEquals(1, savedAlarm.getTriggerCount());
-        
-        // 验证审计日志被调用
-        verify(alarmAuditService).logAlarmCreate(any(AlarmDO.class), any());
-        
-        // 验证 WebSocket 推送被调用
-        verify(alarmWebSocketService).pushNewAlarm(any(AlarmDO.class));
+        verify(alarmCatalogWriteRpcApi).open(any());
+        verify(alarmAuditService, never()).logAlarmCreate(any(AlarmDO.class), any());
+        verify(alarmWebSocketService, never()).pushNewAlarm(any(AlarmDO.class));
     }
 
     @Test
-    @DisplayName("测试告警抑制 - 5分钟内同设备同类型告警被抑制")
-    void testTriggerAlarm_Suppressed() {
-        // 准备：先创建一个告警
-        AlarmDO existingAlarm = AlarmTestDataBuilder.buildAlarmDO()
-                .deviceId(100L)
-                .alarmTypeId(1L)
-                .alarmStatus(AlarmStatusEnum.PENDING.getStatus())
-                .build();
-        existingAlarm.setCreateTime(LocalDateTime.now().minusMinutes(2)); // 2分钟前创建
-        alarmMapper.insert(existingAlarm);
-        
-        // 准备触发请求（同设备同类型）
+    @DisplayName("触发不再查另一份告警，五分钟合并交给目录写入")
+    void testTriggerAlarm_SuppressionDelegatedToCatalog() {
         AlarmTriggerReqVO reqVO = AlarmTestDataBuilder.buildAlarmTriggerReqVO();
         reqVO.setDeviceId(100L);
         reqVO.setAlarmTypeId(1L);
-        
-        // 执行
+
         AlarmRespVO result = alarmService.triggerAlarm(reqVO);
-        
-        // 验证：返回已存在的告警
-        assertNotNull(result);
-        assertEquals(existingAlarm.getId(), result.getId());
-        
-        // 验证触发次数增加
-        AlarmDO updatedAlarm = alarmMapper.selectById(existingAlarm.getId());
-        assertEquals(2, updatedAlarm.getTriggerCount());
+
+        assertEquals(88L, result.getId());
+        verify(alarmCatalogWriteRpcApi).open(any());
+        assertNull(alarmService.checkSuppression(100L, 1L));
     }
 
     @Test
-    @DisplayName("测试告警触发 - 告警类型不存在")
+    @DisplayName("旧告警类型表说不存在时，仍交给告警目录写入")
     void testTriggerAlarm_TypeNotExists() {
-        // 配置 Mock
         when(alarmTypeService.existsAlarmType(999L)).thenReturn(false);
-        
-        // 准备测试数据
         AlarmTriggerReqVO reqVO = AlarmTestDataBuilder.buildAlarmTriggerReqVO();
         reqVO.setAlarmTypeId(999L);
-        
-        // 执行并验证异常
-        assertThrows(Exception.class, () -> alarmService.triggerAlarm(reqVO));
+
+        AlarmRespVO result = alarmService.triggerAlarm(reqVO);
+        assertEquals(88L, result.getId());
+        verify(alarmCatalogWriteRpcApi).open(any());
     }
 
     @Test
@@ -191,130 +178,54 @@ public class AlarmServiceTest extends BaseDbUnitTest {
     // ========== 状态转换测试 ==========
 
     @Test
-    @DisplayName("测试告警确认成功")
-    void testAcknowledgeAlarm_Success() {
-        // 准备：创建待确认状态的告警
-        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
-        
-        // 准备确认请求
+    @DisplayName("确认只提交目录上的标记处理中，不改本地记录")
+    void testAcknowledgeAlarm_catalogOperation() {
         AlarmAcknowledgeReqVO reqVO = AlarmTestDataBuilder.buildAlarmAcknowledgeReqVO();
-        
-        // 执行
-        alarmService.acknowledgeAlarm(alarm.getId(), reqVO);
-        
-        // 验证
-        AlarmDO updatedAlarm = alarmMapper.selectById(alarm.getId());
-        assertEquals(AlarmStatusEnum.ACKNOWLEDGED.getStatus(), updatedAlarm.getAlarmStatus());
-        assertNotNull(updatedAlarm.getAcknowledgeTime());
-        
-        // 验证审计日志被调用
-        verify(alarmAuditService).logAlarmAcknowledge(any(), any(), any(), any(), any());
+
+        alarmService.acknowledgeAlarm(CATALOG_ID, reqVO);
+
+        verify(alarmCatalogWriteRpcApi).operate(any());
+        verify(alarmAuditService, never()).logAlarmAcknowledge(any(), any(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("测试告警确认失败 - 告警已关闭")
-    void testAcknowledgeAlarm_AlreadyClosed() {
-        // 准备：创建已关闭状态的告警
-        AlarmDO alarm = AlarmTestDataBuilder.createClosedAlarmDO();
-        alarmMapper.insert(alarm);
-        
-        // 执行并验证异常
-        AlarmAcknowledgeReqVO reqVO = AlarmTestDataBuilder.buildAlarmAcknowledgeReqVO();
-        assertThrows(Exception.class, () -> alarmService.acknowledgeAlarm(alarm.getId(), reqVO));
+    @DisplayName("信号消除只提交目录上的信号关闭")
+    void testEliminateBySignal_catalogOperation() {
+        when(alarmCatalogWriteRpcApi.signalClose(any())).thenReturn(CommonResult.success(true));
+        assertTrue(alarmService.eliminateBySignal(11L, 22L));
+
+        verify(alarmCatalogWriteRpcApi).signalClose(any());
     }
 
     @Test
-    @DisplayName("测试告警确认失败 - 状态不允许确认")
-    void testAcknowledgeAlarm_InvalidStatus() {
-        // 准备：创建已确认状态的告警（不能再次确认）
-        AlarmDO alarm = AlarmTestDataBuilder.createAcknowledgedAlarmDO();
-        alarmMapper.insert(alarm);
-        
-        // 执行并验证异常
-        AlarmAcknowledgeReqVO reqVO = AlarmTestDataBuilder.buildAlarmAcknowledgeReqVO();
-        assertThrows(Exception.class, () -> alarmService.acknowledgeAlarm(alarm.getId(), reqVO));
-    }
-
-    @Test
-    @DisplayName("测试告警处理成功")
-    void testHandleAlarm_Success() {
-        // 准备：创建已确认状态的告警
-        AlarmDO alarm = AlarmTestDataBuilder.createAcknowledgedAlarmDO();
-        alarmMapper.insert(alarm);
-        
-        // 准备处理请求
+    @DisplayName("处理只提交目录上的标记处理中，不改本地记录")
+    void testHandleAlarm_catalogOperation() {
         AlarmHandleReqVO reqVO = AlarmTestDataBuilder.buildAlarmHandleReqVO();
-        
-        // 执行
-        alarmService.handleAlarm(alarm.getId(), reqVO);
-        
-        // 验证
-        AlarmDO updatedAlarm = alarmMapper.selectById(alarm.getId());
-        assertEquals(AlarmStatusEnum.HANDLING.getStatus(), updatedAlarm.getAlarmStatus());
-        assertNotNull(updatedAlarm.getHandleTime());
-        assertEquals(reqVO.getHandleMeasure(), updatedAlarm.getHandleMeasure());
-        assertEquals(reqVO.getHandleResult(), updatedAlarm.getHandleResult());
+
+        alarmService.handleAlarm(CATALOG_ID, reqVO);
+
+        verify(alarmCatalogWriteRpcApi).operate(any());
     }
 
     @Test
-    @DisplayName("测试告警处理失败 - 状态不允许处理")
-    void testHandleAlarm_InvalidStatus() {
-        // 准备：创建待确认状态的告警（必须先确认才能处理）
-        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
-        
-        // 执行并验证异常
-        AlarmHandleReqVO reqVO = AlarmTestDataBuilder.buildAlarmHandleReqVO();
-        assertThrows(Exception.class, () -> alarmService.handleAlarm(alarm.getId(), reqVO));
-    }
-
-    @Test
-    @DisplayName("测试告警关闭成功")
-    void testCloseAlarm_Success() {
-        // 准备：创建处理中状态的告警
-        AlarmDO alarm = AlarmTestDataBuilder.createHandlingAlarmDO();
-        alarmMapper.insert(alarm);
-        
-        // 准备关闭请求
+    @DisplayName("关闭只提交目录上的关闭，不改本地记录")
+    void testCloseAlarm_catalogOperation() {
         AlarmCloseReqVO reqVO = AlarmTestDataBuilder.buildAlarmCloseReqVO();
-        
-        // 执行
-        alarmService.closeAlarm(alarm.getId(), reqVO);
-        
-        // 验证
-        AlarmDO updatedAlarm = alarmMapper.selectById(alarm.getId());
-        assertEquals(AlarmStatusEnum.CLOSED.getStatus(), updatedAlarm.getAlarmStatus());
-        assertNotNull(updatedAlarm.getCloseTime());
-        assertEquals(reqVO.getCloseReason(), updatedAlarm.getCloseReason());
-        assertNotNull(updatedAlarm.getDurationSeconds());
-    }
 
-    @Test
-    @DisplayName("测试告警关闭失败 - 状态不允许关闭")
-    void testCloseAlarm_InvalidStatus() {
-        // 准备：创建已确认状态的告警（必须先处理才能关闭）
-        AlarmDO alarm = AlarmTestDataBuilder.createAcknowledgedAlarmDO();
-        alarmMapper.insert(alarm);
-        
-        // 执行并验证异常
-        AlarmCloseReqVO reqVO = AlarmTestDataBuilder.buildAlarmCloseReqVO();
-        assertThrows(Exception.class, () -> alarmService.closeAlarm(alarm.getId(), reqVO));
+        alarmService.closeAlarm(CATALOG_ID, reqVO);
+
+        verify(alarmCatalogWriteRpcApi).operate(any());
     }
 
     @Test
     @DisplayName("测试告警关闭失败 - 缺少关闭原因")
     void testCloseAlarm_NoReason() {
-        // 准备：创建处理中状态的告警
-        AlarmDO alarm = AlarmTestDataBuilder.createHandlingAlarmDO();
-        alarmMapper.insert(alarm);
-        
         // 准备关闭请求（无关闭原因）
         AlarmCloseReqVO reqVO = new AlarmCloseReqVO();
         reqVO.setCloseReason(null);
         
         // 执行并验证异常
-        assertThrows(Exception.class, () -> alarmService.closeAlarm(alarm.getId(), reqVO));
+        assertThrows(Exception.class, () -> alarmService.closeAlarm(CATALOG_ID, reqVO));
     }
 
     // ========== 告警编码生成测试 ==========
@@ -331,29 +242,35 @@ public class AlarmServiceTest extends BaseDbUnitTest {
         assertEquals(18, code.length()); // ALM-YYYYMMDD-XXXXX = 4+8+1+5 = 18 字符
     }
 
-    // ========== 告警查询测试 ==========
+    // ========== 按编号读告警 ==========
 
     @Test
-    @DisplayName("测试获取告警详情")
-    void testGetAlarmDetail() {
-        // 准备：创建告警
-        AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
-        
-        // 执行
-        AlarmDetailRespVO detail = alarmService.getAlarmDetail(alarm.getId());
-        
-        // 验证
-        assertNotNull(detail);
-        assertEquals(alarm.getId(), detail.getId());
-        assertEquals(alarm.getAlarmCode(), detail.getAlarmCode());
+    @DisplayName("按编号读告警只读告警目录")
+    void testGetAlarm_readsCatalog() {
+        AlarmDO notice = new AlarmDO();
+        notice.setId(CATALOG_ID);
+        when(alarmCatalogReader.read(CATALOG_ID)).thenReturn(notice);
+
+        assertSame(notice, alarmService.getAlarm(CATALOG_ID));
+        verify(alarmCatalogReader).read(CATALOG_ID);
     }
 
     @Test
-    @DisplayName("测试获取告警详情 - 告警不存在")
-    void testGetAlarmDetail_NotExists() {
-        // 执行并验证异常
-        assertThrows(Exception.class, () -> alarmService.getAlarmDetail(999L));
+    @DisplayName("告警目录里没有这条时返回空")
+    void testGetAlarm_missingInCatalog() {
+        when(alarmCatalogReader.read(999L)).thenReturn(null);
+
+        assertNull(alarmService.getAlarm(999L));
+    }
+
+    @Test
+    @DisplayName("超时提醒只问告警目录，不改本地记录")
+    void testCheckAndEscalateAlarms_catalogOnly() {
+        when(alarmCatalogWriteRpcApi.remindOverdue(any())).thenReturn(CommonResult.success(List.of()));
+        alarmService.checkAndEscalateAlarms();
+
+        verify(alarmCatalogWriteRpcApi, times(4)).remindOverdue(any());
+        verify(notificationService, never()).sendEscalationNotification(any(AlarmDO.class));
     }
 
 }

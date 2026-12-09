@@ -22,8 +22,8 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
         "cn.cheers.x.module.platformresource.api",
         "cn.cheers.x.inspection.task.api",
         "cn.cheers.x.intelligentanalysis.api",
-        "cn.cheers.x.workorder.api",
-        "cn.cheers.x.device.protocolgateway.api"
+        "cn.cheers.x.device.protocolgateway.api",
+        "cn.cheers.x.bpm.api"
 })
 public class SystemServerApplication {
 

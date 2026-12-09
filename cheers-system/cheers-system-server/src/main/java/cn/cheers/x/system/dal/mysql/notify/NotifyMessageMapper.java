@@ -60,6 +60,13 @@ public interface NotifyMessageMapper extends BaseMapperX<NotifyMessageDO> {
                 .orderByDesc("id").limitN(size));
     }
 
+    default List<NotifyMessageDO> selectByTemplateAndUsers(String templateCode, Collection<Long> userIds) {
+        return selectList(new LambdaQueryWrapperX<NotifyMessageDO>()
+                .eq(NotifyMessageDO::getTemplateCode, templateCode)
+                .in(NotifyMessageDO::getUserId, userIds)
+                .orderByDesc(NotifyMessageDO::getId));
+    }
+
     default Long selectUnreadCountByUserIdAndUserType(Long userId, Integer userType) {
         return selectCount(new LambdaQueryWrapperX<NotifyMessageDO>()
                 .eq(NotifyMessageDO::getReadStatus, false)

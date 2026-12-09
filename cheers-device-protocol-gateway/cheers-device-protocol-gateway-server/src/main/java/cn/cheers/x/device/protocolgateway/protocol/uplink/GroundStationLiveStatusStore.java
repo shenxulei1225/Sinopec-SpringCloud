@@ -22,7 +22,7 @@ public class GroundStationLiveStatusStore {
     }
 
     /**
-     * 500101 的电量在 data 里。500103 的电量在 result 里。其它包不记。答卷没有电量时不占一帧。
+     * 500101 的电量在 data 里。500103 的电量在结果包里面那层 result.result 里。其它包不记。答卷没有电量时不占一帧。
      */
     public void remember(String deviceId, int opcode, String payloadJson) {
         if (deviceId == null || deviceId.isBlank() || payloadJson == null || payloadJson.isBlank()) {
@@ -60,14 +60,14 @@ public class GroundStationLiveStatusStore {
     }
 
     /**
-     * 500101 在 data 里。500103 在 result 里。答卷有时把电量放在根上。
+     * 500101 在 data 里。500103 在 result.result 里。答卷有时把电量放在根上。
      */
     private static JsonNode firstElectricity(JsonNode root) {
         JsonNode data = root.path("data").path("electricity");
         if (!data.isMissingNode() && !data.isNull()) {
             return data;
         }
-        JsonNode result = root.path("result").path("electricity");
+        JsonNode result = root.path("result").path("result").path("electricity");
         if (!result.isMissingNode() && !result.isNull()) {
             return result;
         }

@@ -1,14 +1,21 @@
 package cn.cheers.x.module.dynamicbusiness.service.execution;
 
 import cn.cheers.x.framework.common.exception.ServiceException;
+import cn.cheers.x.module.dynamicbusiness.dal.dataobject.category.CategoryDO;
+import cn.cheers.x.module.dynamicbusiness.dal.mysql.category.CategoryMapper;
+import cn.cheers.x.module.dynamicbusiness.dataprocess.AlarmTypeCatalog;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmFieldCodes;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class PatrolAnalysisAlarmRecorderTest {
 
@@ -48,5 +55,45 @@ class PatrolAnalysisAlarmRecorderTest {
         ServiceException missing = assertThrows(ServiceException.class,
                 () -> PatrolAnalysisAlarmRecorder.requireCapabilityName(Map.of("analysisResult", "告警")));
         assertTrue(missing.getMessage().contains("没有分析能力名称"));
+    }
+
+    @Test
+    void analysisCategoryCodeIsStable() {
+        assertEquals(AlarmTypeCatalog.ANALYSIS, PatrolAnalysisAlarmRecorder.analysisCategoryCode());
+        assertEquals("智能分析", AlarmTypeCatalog.ANALYSIS_NAME);
+    }
+
+    @Test
+    void requireAnalysisCategoryIdFailsLoudlyWhenMissing() {
+        PatrolAnalysisAlarmRecorder recorder = new PatrolAnalysisAlarmRecorder();
+        CategoryMapper categoryMapper = mock(CategoryMapper.class);
+        when(categoryMapper.selectByCategoryTypeCode(AlarmFieldCodes.DIRECTORY)).thenReturn(List.of());
+        try {
+            var field = PatrolAnalysisAlarmRecorder.class.getDeclaredField("categoryMapper");
+            field.setAccessible(true);
+            field.set(recorder, categoryMapper);
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException(ex);
+        }
+        ServiceException missing = assertThrows(ServiceException.class, recorder::requireAnalysisCategoryId);
+        assertTrue(missing.getMessage().contains(AlarmTypeCatalog.ANALYSIS));
+    }
+
+    @Test
+    void requireAnalysisCategoryIdReturnsSeededRow() {
+        PatrolAnalysisAlarmRecorder recorder = new PatrolAnalysisAlarmRecorder();
+        CategoryMapper categoryMapper = mock(CategoryMapper.class);
+        CategoryDO row = new CategoryDO();
+        row.setId(88L);
+        row.setCode(AlarmTypeCatalog.ANALYSIS);
+        when(categoryMapper.selectByCategoryTypeCode(AlarmFieldCodes.DIRECTORY)).thenReturn(List.of(row));
+        try {
+            var field = PatrolAnalysisAlarmRecorder.class.getDeclaredField("categoryMapper");
+            field.setAccessible(true);
+            field.set(recorder, categoryMapper);
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException(ex);
+        }
+        assertEquals(88L, recorder.requireAnalysisCategoryId());
     }
 }

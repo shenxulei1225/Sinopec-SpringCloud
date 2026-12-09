@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.emergency.controller.admin.event;
 
+import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.common.pojo.CommonResult;
 import cn.cheers.x.framework.common.pojo.PageResult;
 import cn.cheers.x.framework.common.pojo.PageParam;
@@ -14,77 +15,79 @@ import org.springframework.web.bind.annotation.*;
 
 import static cn.cheers.x.framework.common.pojo.CommonResult.success;
 
+/**
+ * 旧应急事件写入口已收口。新建、确认、研判、结案请走应急指挥服务（/emergency-command）。
+ * 本控制器只保留查询，避免与业务操作双写。
+ */
 @RestController
 @RequestMapping("/emergency/events")
-@Tag(name = "管理后台 - 应急事件")
+@Tag(name = "管理后台 - 应急事件（只读；写入已迁应急指挥）")
 public class EmergencyEventController {
+
+    private static final String WRITE_RETIRED =
+            "旧应急事件写入已停用，请改用应急指挥（/emergency-command 或前端 /emergency）";
 
     @Resource
     private EmergencyEventService eventService;
 
     @PostMapping
-    @Operation(summary = "创建应急事件", description = "上报新的应急事件")
+    @Operation(summary = "创建应急事件（已停用）")
     public CommonResult<EventRespVO> create(@Valid @RequestBody EventCreateReqVO reqVO) {
-        return success(eventService.create(reqVO));
+        throw new ServiceException(410, WRITE_RETIRED);
     }
 
     @PostMapping("/from-alert")
-    @Operation(summary = "告警转应急事件",
-            description = "写入告警关联 id 并建事件；调用方须带齐描述/发现时间等必填，服务端不编造告警或坐标")
+    @Operation(summary = "告警转应急事件（已停用）")
     public CommonResult<EventRespVO> createFromAlert(@Valid @RequestBody EventFromAlertReqVO reqVO) {
-        return success(eventService.createFromAlert(reqVO));
+        throw new ServiceException(410, WRITE_RETIRED);
     }
 
     @PostMapping("/{id}/reports")
-    @Operation(summary = "追加事件上报", description = "为已存在的事件追加新的上报信息（内部上报）")
+    @Operation(summary = "追加事件上报（已停用）")
     @Parameter(name = "id", description = "事件ID", required = true)
     public CommonResult<Boolean> addReport(@PathVariable("id") Long id,
                                            @Valid @RequestBody EventReportReqVO reqVO) {
-        eventService.addReport(id, reqVO);
-        return success(true);
+        throw new ServiceException(410, WRITE_RETIRED);
     }
 
     @PostMapping("/{id}/external-reports")
-    @Operation(summary = "追加外部事件上报", description = "为已存在的事件追加外部机构的上报信息")
+    @Operation(summary = "追加外部事件上报（已停用）")
     @Parameter(name = "id", description = "事件ID", required = true)
     public CommonResult<EventExternalReportRespVO> addExternalReport(@PathVariable("id") Long id,
                                                                       @Valid @RequestBody EventExternalReportReqVO reqVO) {
-        return success(eventService.addExternalReport(id, reqVO));
+        throw new ServiceException(410, WRITE_RETIRED);
     }
 
     @PostMapping("/{id}/confirm")
-    @Operation(summary = "确认事件", description = "确认事件真实性（真实事件/误报/忽略）")
+    @Operation(summary = "确认事件（已停用）")
     @Parameter(name = "id", description = "事件ID", required = true)
     public CommonResult<Boolean> confirm(@PathVariable("id") Long id,
                                          @Valid @RequestBody EventConfirmReqVO reqVO) {
-        eventService.confirm(id, reqVO);
-        return success(true);
+        throw new ServiceException(410, WRITE_RETIRED);
     }
 
     @PostMapping("/{id}/assess")
-    @Operation(summary = "事件研判", description = "对事件进行研判，推荐响应级别和预案")
+    @Operation(summary = "事件研判（已停用）")
     @Parameter(name = "id", description = "事件ID", required = true)
     public CommonResult<EventAssessRespVO> assess(@PathVariable("id") Long id,
                                                   @Valid @RequestBody EventAssessReqVO reqVO) {
-        return success(eventService.assess(id, reqVO));
+        throw new ServiceException(410, WRITE_RETIRED);
     }
 
     @PostMapping("/{id}/close")
-    @Operation(summary = "关闭事件", description = "关闭事件，关闭前会校验所有关键任务是否已完成")
+    @Operation(summary = "关闭事件（已停用）")
     @Parameter(name = "id", description = "事件ID", required = true)
     public CommonResult<Boolean> close(@PathVariable("id") Long id,
                                        @RequestParam(value = "reason", required = false) String reason) {
-        eventService.close(id, reason);
-        return success(true);
+        throw new ServiceException(410, WRITE_RETIRED);
     }
 
     @PostMapping("/{id}/status")
-    @Operation(summary = "更新事件状态", description = "更新事件状态，会校验状态转换是否合法")
+    @Operation(summary = "更新事件状态（已停用）")
     @Parameter(name = "id", description = "事件ID", required = true)
     public CommonResult<Boolean> updateStatus(@PathVariable("id") Long id,
                                              @Valid @RequestBody EventStatusUpdateReqVO reqVO) {
-        eventService.updateStatus(id, reqVO.getTargetStatus(), reqVO.getReason());
-        return success(true);
+        throw new ServiceException(410, WRITE_RETIRED);
     }
 
     @GetMapping("/get")

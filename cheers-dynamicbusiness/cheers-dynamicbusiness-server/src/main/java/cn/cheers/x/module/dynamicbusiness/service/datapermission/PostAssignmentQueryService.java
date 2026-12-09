@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
 public class PostAssignmentQueryService {
 
     private static final String ENTITY = "entity";
+    /** 任职上没写单元目录时，单元按组织机构算。 */
     private static final String QUERY = "query";
 
     @Resource
@@ -64,6 +65,8 @@ public class PostAssignmentQueryService {
     private AdminUserApi adminUserApi;
     @Resource
     private RoleApi roleApi;
+    @Resource
+    private UserDataScopeQueryService userDataScopeQueryService;
 
     /**
      * 一条此刻有效的任职，判断功能和范围用。
@@ -148,12 +151,71 @@ public class PostAssignmentQueryService {
         return registry == null || registry.isBlank() ? "organization" : registry.trim();
     }
 
+    /**
+     * 登录人今天的任职：挂在哪本目录的哪一个单元。
+     * 人员编号按登录账号对到人员目录，不用登录账号编号去对任职。
+     */
+    public List<PostUnit> activeUnitsOfLoginPerson() {
+        Long personId = userDataScopeQueryService.personIdOfLogin();
+        if (personId == null) {
+            return List.of();
+        }
+        List<PostUnit> units = new ArrayList<>();
+        for (PostAssignmentDO row : postAssignmentMapper.selectActiveListByUserId(personId, LocalDate.now())) {
+            if (row.getManagementUnitId() == null) {
+                continue;
+            }
+            units.add(new PostUnit(registryOf(row), row.getManagementUnitId()));
+        }
+        return units;
+    }
+
+    /** 任职挂在哪本目录的哪一个单元。 */
+    public record PostUnit(String registryCode, Long unitId) {
+    }
+
     /** 人员详情里列出这个人全部任职，含已结束的。 */
     public List<PostAssignmentView> listViewsByUserId(Long userId) {
         if (userId == null) {
             return List.of();
         }
         return toViews(postAssignmentMapper.selectListByUserId(userId), true);
+    }
+
+    /**
+     * 这个管理单元上今天仍在任的职务和人。
+     * 目录或单元编号空着时返回空列表。职务名称查不到的不返回。
+     */
+    public List<ActiveHolder> listActiveHolders(String registryCode, Long unitId) {
+        if (unitId == null || registryCode == null || registryCode.isBlank()) {
+            return List.of();
+        }
+        List<PostAssignmentDO> rows = postAssignmentMapper.selectActiveListByUnit(
+                registryCode.trim(), unitId, LocalDate.now());
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        List<Map.Entry<String, Long>> refs = new ArrayList<>();
+        for (PostAssignmentDO row : rows) {
+            if (row.getDutyPostId() != null) {
+                refs.add(Map.entry(PostAssignmentService.DUTY_POST_CATALOG, row.getDutyPostId()));
+            }
+        }
+        Map<Long, String> dutyNames = conditionResolver.selectNamesByCatalog(refs)
+                .getOrDefault(PostAssignmentService.DUTY_POST_CATALOG, Map.of());
+        List<ActiveHolder> holders = new ArrayList<>();
+        for (PostAssignmentDO row : rows) {
+            String name = dutyNames.get(row.getDutyPostId());
+            if (name == null || name.isBlank() || row.getUserId() == null) {
+                continue;
+            }
+            holders.add(new ActiveHolder(name.trim(), row.getUserId()));
+        }
+        return holders;
+    }
+
+    /** 今天在任的一条：职务名称和人员编号。 */
+    public record ActiveHolder(String postName, Long userId) {
     }
 
     /** 组织架构页：这个单元里的全部任职，含已结束的，按职务排。 */

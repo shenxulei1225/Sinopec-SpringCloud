@@ -1,15 +1,15 @@
 package cn.cheers.x.module.dynamicbusiness.dataprocess;
 
-import cn.cheers.x.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.cheers.x.module.dynamicbusiness.dal.dataobject.category.CategoryDO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityDO;
-import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityRelationDO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.field.FieldDO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.model.ModelDO;
-import cn.cheers.x.module.dynamicbusiness.dal.mysql.entity.EntityRelationMapper;
+import cn.cheers.x.module.dynamicbusiness.dal.mysql.category.CategoryMapper;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.field.FieldMapper;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.model.ModelMapper;
 import cn.cheers.x.module.dynamicbusiness.dal.repository.entity.EntityRepository;
-import cn.cheers.x.module.dynamicbusiness.service.entity.relation.EntityCategoryRelationService;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmModelCodes;
+import cn.cheers.x.module.dynamicbusiness.service.alarm.AlarmRuleFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.strategy.PointProcessingRule;
 import jakarta.annotation.Resource;
 import org.slf4j.Logger;
@@ -18,37 +18,31 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * 从告警规则目录里读高限、低限、开关量上已启用的规则。
- * 还没挪走的旧阈值告警也读。写了高于或低于就按那一侧判断。
- * 判断按规则上的型号。同一种型号的设备共用这些规则。
- * 策略不再决定用哪几条规则。运行状态和抑制另读。
- * 缺限值、型号对不上的规则不参加判断。
- * 不写规则，也不比较读数。
+ *
+ * <p>管什么：按平台型号编码与字段编码组装点位判断规则。</p>
+ * <p>不管什么：写规则、比较读数、补建目录。</p>
+ * <p>禁止：按中文名称找字段或型号；注入 CatalogEnsure。</p>
  */
 @Service
 public class AlarmStrategyRuleSource {
 
     private static final Logger log = LoggerFactory.getLogger(AlarmStrategyRuleSource.class);
 
+    private static final List<String> JUDGED_MODEL_CODES = List.of(
+            AlarmModelCodes.RULE_HIGH,
+            AlarmModelCodes.RULE_LOW,
+            AlarmModelCodes.RULE_SWITCH);
+
     @Resource
     private EntityRepository entityRepository;
     @Resource
-    private EntityRelationMapper entityRelationMapper;
-    @Resource
-    private AlarmStrategyCatalogEnsure catalog;
-    @Resource
-    private AlarmRuleCatalogEnsure ruleCatalog;
-    @Resource
-    private AlarmCatalogEnsure alarmCatalog;
-    @Resource
-    private EntityCategoryRelationService entityCategoryRelationService;
+    private CategoryMapper categoryMapper;
     @Resource
     private ModelMapper modelMapper;
     @Resource
@@ -56,8 +50,8 @@ public class AlarmStrategyRuleSource {
 
     public List<PointProcessingRule> load() {
         List<Long> ids = new ArrayList<>();
-        for (Long modelId : ruleCatalog.judgedModelIds()) {
-            for (EntityDO listed : entityRepository.findByModelId(modelId, AlarmRuleCatalogEnsure.DIRECTORY)) {
+        for (Long modelId : judgedModelIds()) {
+            for (EntityDO listed : entityRepository.findByModelId(modelId, AlarmRuleFieldCodes.DIRECTORY)) {
                 if (listed.getId() != null && Integer.valueOf(1).equals(listed.getStatus())) {
                     ids.add(listed.getId());
                 }
@@ -66,146 +60,96 @@ public class AlarmStrategyRuleSource {
         if (ids.isEmpty()) {
             return List.of();
         }
-        String pointCode = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_POINT);
-        String opCode = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_OP);
-        String valueCode = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_VALUE);
-        String typeCode = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_TYPE);
-        String levelCode = ruleCatalog.fieldCode(AlarmTypeCatalog.FIELD_LEVEL);
-        String ruleDeviceType = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_DEVICE_TYPE);
-        String highCode = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_HIGH);
-        String lowCode = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_LOW);
-        String highRecoverCode = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_HIGH_RECOVER);
-        String lowRecoverCode = ruleCatalog.fieldCode(AlarmRuleCatalogEnsure.FIELD_LOW_RECOVER);
         List<PointProcessingRule> rules = new ArrayList<>();
-        for (EntityDO rule : entityRepository.findByIdsWithDedicatedBaseFields(ids, AlarmRuleCatalogEnsure.DIRECTORY)) {
+        for (EntityDO rule : entityRepository.findByIdsWithDedicatedBaseFields(ids, AlarmRuleFieldCodes.DIRECTORY)) {
             if (rule.getId() == null || !Integer.valueOf(1).equals(rule.getStatus())) {
                 continue;
             }
             if (!isJudgedModel(rule.getModelId())) {
                 continue;
             }
-            rules.addAll(toRules(rule, pointCode, opCode, valueCode, typeCode, levelCode, ruleDeviceType,
-                    highCode, lowCode, highRecoverCode, lowRecoverCode));
+            rules.addAll(toRules(rule));
         }
         return rules;
     }
 
-    /** 高限、低限、开关量，以及还没挪走的旧阈值告警。 */
+    private List<Long> judgedModelIds() {
+        List<Long> ids = new ArrayList<>();
+        for (String code : JUDGED_MODEL_CODES) {
+            ModelDO model = modelMapper.selectByCode(code);
+            if (model != null && model.getId() != null && !ids.contains(model.getId())) {
+                ids.add(model.getId());
+            }
+        }
+        return ids;
+    }
+
     private boolean isJudgedModel(Long modelId) {
         if (modelId == null) {
             return false;
         }
         ModelDO model = modelMapper.selectById(modelId);
-        if (model == null || model.getName() == null) {
+        if (model == null || model.getCode() == null) {
             return false;
         }
-        String name = model.getName();
-        return AlarmRuleCatalogEnsure.MODEL_HIGH.equals(name)
-                || AlarmRuleCatalogEnsure.MODEL_LOW.equals(name)
-                || AlarmRuleCatalogEnsure.MODEL_SWITCH.equals(name)
-                || AlarmRuleCatalogEnsure.MODEL_THRESHOLD.equals(name);
-    }
-
-    public Map<Long, Set<Long>> boundDevices() {
-        List<EntityDO> rows = loadRows();
-        if (rows.isEmpty()) {
-            return Map.of();
-        }
-        String deviceField = catalog.fieldCode(AlarmStrategyCatalogEnsure.FIELD_DEVICES);
-        List<Long> ids = rows.stream().map(EntityDO::getId).filter(id -> id != null).toList();
-        List<EntityRelationDO> links = entityRelationMapper.selectList(new LambdaQueryWrapperX<EntityRelationDO>()
-                .in(EntityRelationDO::getSourceEntityId, ids)
-                .eq(EntityRelationDO::getFieldCode, deviceField)
-                .eq(EntityRelationDO::getDeleted, false));
-        Map<Long, Set<Long>> bound = new HashMap<>();
-        for (Long id : ids) {
-            bound.put(id, new HashSet<>());
-        }
-        for (EntityRelationDO link : links) {
-            if (link.getSourceEntityId() == null || link.getTargetEntityId() == null) {
-                continue;
-            }
-            bound.computeIfAbsent(link.getSourceEntityId(), key -> new HashSet<>()).add(link.getTargetEntityId());
-        }
-        return bound;
-    }
-
-    private List<EntityDO> loadRows() {
-        Long categoryId = catalog.alarmCategoryId();
-        if (categoryId == null) {
-            return List.of();
-        }
-        List<Long> ids = entityCategoryRelationService.listEntityIdsByCategoryIdOnly(
-                categoryId, AlarmStrategyCatalogEnsure.DIRECTORY);
-        if (ids == null || ids.isEmpty()) {
-            return List.of();
-        }
-        List<EntityDO> rows = entityRepository.findByIdsWithDedicatedBaseFields(
-                ids, AlarmStrategyCatalogEnsure.DIRECTORY);
-        List<EntityDO> enabled = new ArrayList<>();
-        for (EntityDO row : rows) {
-            if (row.getId() != null && Integer.valueOf(1).equals(row.getStatus())) {
-                enabled.add(row);
-            }
-        }
-        return enabled;
+        return JUDGED_MODEL_CODES.contains(model.getCode());
     }
 
     /**
-     * 写了高于或低于时，各出一条数值规则，并带上对应的恢复线。
-     * 没写这两列时，仍用比较方式和比较值。开关量等于 1 仍是报警标识。
+     * 旧「适用设备」策略型号已废弃。规则按型号判断，不再从策略关系表读绑定设备。
      */
-    private List<PointProcessingRule> toRules(EntityDO row, String pointCode, String opCode, String valueCode,
-                                              String typeCode, String levelCode, String deviceTypeCode,
-                                              String highCode, String lowCode, String highRecoverCode,
-                                              String lowRecoverCode) {
-        String point = text(row, pointCode);
-        String type = text(row, typeCode);
-        String level = text(row, levelCode);
-        String deviceType = text(row, deviceTypeCode);
+    public Map<Long, Set<Long>> boundDevices() {
+        return Map.of();
+    }
+
+    private List<PointProcessingRule> toRules(EntityDO row) {
+        String point = text(row, AlarmRuleFieldCodes.POINT_CODE);
+        String type = text(row, AlarmRuleFieldCodes.ALARM_TYPE);
+        String level = text(row, AlarmRuleFieldCodes.ALARM_LEVEL);
+        String deviceModel = text(row, AlarmRuleFieldCodes.DEVICE_MODEL);
         if (!StringUtils.hasText(point) || !StringUtils.hasText(type) || !StringUtils.hasText(level)
-                || !StringUtils.hasText(deviceType)) {
-            log.warn("告警策略 {} 缺了点位、类型、级别或型号，不参加判断", row.getId());
+                || !StringUtils.hasText(deviceModel)) {
+            log.warn("告警规则 {} 缺了点位、类型、级别或型号，不参加判断", row.getId());
             return List.of();
         }
-        ModelDO model = modelMapper.selectByNameAndEntityTypeCode(deviceType, "equipment");
-        if (model == null || model.getId() == null) {
-            log.warn("告警策略 {} 的型号「{}」对不上，不参加判断", row.getId(), deviceType);
+        Long equipmentModelId = resolveEquipmentModelId(deviceModel.trim());
+        if (equipmentModelId == null) {
+            log.warn("告警规则 {} 的型号「{}」对不上，不参加判断", row.getId(), deviceModel);
             return List.of();
         }
         Long alarmTypeId;
         try {
-            alarmTypeId = alarmCatalog.categoryId(type.trim());
+            alarmTypeId = categoryIdByCode(type.trim());
         } catch (RuntimeException ex) {
-            log.warn("告警策略 {} 的告警类型对不上告警目录：{}", row.getId(), ex.getMessage());
+            log.warn("告警规则 {} 的告警类型对不上告警目录：{}", row.getId(), ex.getMessage());
             return List.of();
         }
-        String high = text(row, highCode);
-        String low = text(row, lowCode);
+        String high = text(row, AlarmRuleFieldCodes.HIGH_LIMIT);
+        String low = text(row, AlarmRuleFieldCodes.LOW_LIMIT);
         if (StringUtils.hasText(high) || StringUtils.hasText(low)) {
             List<PointProcessingRule> rules = new ArrayList<>();
-            addBand(rules, row, point.trim(), alarmTypeId, level.trim(), model.getId(),
-                    "GT", high, text(row, highRecoverCode), row.getId());
-            addBand(rules, row, point.trim(), alarmTypeId, level.trim(), model.getId(),
-                    "LT", low, text(row, lowRecoverCode), -row.getId());
+            addBand(rules, row, point.trim(), alarmTypeId, level.trim(), equipmentModelId,
+                    "GT", high, text(row, AlarmRuleFieldCodes.HIGH_RECOVER), row.getId());
+            addBand(rules, row, point.trim(), alarmTypeId, level.trim(), equipmentModelId,
+                    "LT", low, text(row, AlarmRuleFieldCodes.LOW_RECOVER), -row.getId());
             return rules;
         }
-        String op = text(row, opCode);
-        String value = text(row, valueCode);
+        String op = text(row, AlarmRuleFieldCodes.COMPARE_OP);
+        String value = text(row, AlarmRuleFieldCodes.COMPARE_VALUE);
         if (!StringUtils.hasText(op) || !StringUtils.hasText(value)) {
-            log.warn("告警策略 {} 没有高于、低于，也没有比较，不参加判断", row.getId());
+            log.warn("告警规则 {} 没有高于、低于，也没有比较，不参加判断", row.getId());
             return List.of();
         }
         Double threshold = parse(value);
         if (threshold == null) {
-            log.warn("告警策略 {} 的比较值不是数字，不参加判断", row.getId());
+            log.warn("告警规则 {} 的比较值不是数字，不参加判断", row.getId());
             return List.of();
         }
         String kind = "EQ".equals(op.trim()) && threshold == 1d
                 ? PointProcessingRule.ALARM_FLAG
                 : PointProcessingRule.THRESHOLD;
         return List.of(new PointProcessingRule(row.getId(), point.trim(), kind, op.trim(), threshold,
-                alarmTypeId, level.trim(), null, null, model.getId(), null, row.getId(),
+                alarmTypeId, level.trim(), null, null, equipmentModelId, null, row.getId(),
                 row.getName(), fieldName(point.trim())));
     }
 
@@ -216,16 +160,44 @@ public class AlarmStrategyRuleSource {
         }
         Double threshold = parse(value);
         if (threshold == null) {
-            log.warn("告警策略 {} 的{}不是数字，不参加判断", row.getId(), "GT".equals(op) ? "高于" : "低于");
+            log.warn("告警规则 {} 的{}不是数字，不参加判断", row.getId(), "GT".equals(op) ? "高于" : "低于");
             return;
         }
         Double recovery = StringUtils.hasText(recoveryText) ? parse(recoveryText) : null;
         if (StringUtils.hasText(recoveryText) && recovery == null) {
-            log.warn("告警策略 {} 的恢复线不是数字，这一侧不自动消警", row.getId());
+            log.warn("告警规则 {} 的恢复线不是数字，这一侧不自动消警", row.getId());
         }
         rules.add(new PointProcessingRule(row.getId(), point, PointProcessingRule.THRESHOLD, op, threshold,
                 alarmTypeId, level, null, null, modelId, recovery, signalKey,
                 row.getName(), fieldName(point)));
+    }
+
+    private Long resolveEquipmentModelId(String raw) {
+        try {
+            long id = Long.parseLong(raw);
+            if (id > 0) {
+                ModelDO byId = modelMapper.selectById(id);
+                if (byId != null && byId.getId() != null) {
+                    return byId.getId();
+                }
+            }
+        } catch (NumberFormatException ignored) {
+            // 不是数字就按型号编码查。
+        }
+        ModelDO byCode = modelMapper.selectByCode(raw);
+        return byCode == null ? null : byCode.getId();
+    }
+
+    private Long categoryIdByCode(String code) {
+        List<CategoryDO> rows = categoryMapper.selectByCategoryTypeCode(AlarmTypeCatalog.DIRECTORY);
+        if (rows != null) {
+            for (CategoryDO row : rows) {
+                if (row != null && code.equals(row.getCode()) && row.getId() != null) {
+                    return row.getId();
+                }
+            }
+        }
+        throw new IllegalStateException("告警目录没有类型「" + code + "」");
     }
 
     private String fieldName(String code) {

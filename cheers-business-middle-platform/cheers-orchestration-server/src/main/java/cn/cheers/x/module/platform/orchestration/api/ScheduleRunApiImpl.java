@@ -28,7 +28,13 @@ public class ScheduleRunApiImpl implements ScheduleRunApi {
      * 巡检排期种子 payload 可带 facilityId；缺省则 persist 不带设施（兼容旧调用）。
      */
     private static Long resolveFacilityId(ScheduleRunRequest request) {
-        if (request == null || CollectionUtils.isEmpty(request.getWorkItems())) {
+        if (request == null) {
+            return null;
+        }
+        if (request.getFacilityId() != null && request.getFacilityId() > 0) {
+            return request.getFacilityId();
+        }
+        if (CollectionUtils.isEmpty(request.getWorkItems())) {
             return null;
         }
         for (WorkItemDTO item : request.getWorkItems()) {

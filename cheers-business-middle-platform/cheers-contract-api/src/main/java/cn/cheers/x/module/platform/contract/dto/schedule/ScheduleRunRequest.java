@@ -34,6 +34,15 @@ public class ScheduleRunRequest {
      */
     @Builder.Default
     private Boolean dispatchWorkOrders = false;
+    /**
+     * 派工写入工单目录的班组。勾了派工就必须带，不带则派工失败。
+     */
+    private Long assigneeTeamId;
+    /**
+     * 派工写入工单目录的场站。调用方已经知道场站时放在这里。
+     * 不填时仍可从工作项载荷里的 facilityId 读取。两处都没有则派工失败。
+     */
+    private Long facilityId;
     /** 业务域范围（scope），如 inspection */
     private String scope;
     /** 现场作业标准 ID；显式传入时优先于绑定解析 */

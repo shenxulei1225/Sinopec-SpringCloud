@@ -5,6 +5,7 @@ import cn.cheers.x.framework.tenant.core.context.TenantContextHolder;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entitytype.vo.EntityTypeCapabilityItemRespVO;
 import cn.cheers.x.module.dynamicbusiness.controller.admin.entitytype.vo.EntityTypeCapabilityRespVO;
 import cn.cheers.x.module.dynamicbusiness.service.capability.form.ModelCrudFormCacheEvictor;
+import cn.cheers.x.module.dynamicbusiness.service.operation.RecordPublishShapeMembership;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -46,6 +47,8 @@ public class EntityTypeCapabilityServiceImpl implements EntityTypeCapabilityServ
     private EntityTypeParamSchemaProvisionService entityTypeParamSchemaProvisionService;
     @Resource
     private EntityTypeProtocolParserProvisionService entityTypeProtocolParserProvisionService;
+    @Resource
+    private RecordPublishShapeMembership recordPublishShapeMembership;
 
     @Override
     public EntityTypeCapabilityRespVO getCapabilities(String entityTypeCode) {
@@ -156,6 +159,11 @@ public class EntityTypeCapabilityServiceImpl implements EntityTypeCapabilityServ
             applyPipelineRoute(tenantId, normalizedCode, true);
         } else if (pipelineRouteAssigned(tenantId, normalizedCode)) {
             applyPipelineRoute(tenantId, normalizedCode, false);
+        }
+        if (normalizedEnabled.contains(CAPABILITY_VERSION_MANAGEMENT)) {
+            recordPublishShapeMembership.attach(tenantId, normalizedCode);
+        } else {
+            recordPublishShapeMembership.detach(tenantId, normalizedCode);
         }
     }
 

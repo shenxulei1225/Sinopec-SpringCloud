@@ -291,7 +291,8 @@ public class EntityRpcProtocolInstructionCatalog implements ProtocolInstructionC
                         stringOf(map.get("type")),
                         stringOf(map.get("label")),
                         boolOf(map.get("required"), true),
-                        stringOf(map.get("forwardName"))
+                        stringOf(map.get("forwardName")),
+                        readRequiredWhen(map.get("requiredWhen"))
                 ));
             }
         }
@@ -324,10 +325,11 @@ public class EntityRpcProtocolInstructionCatalog implements ProtocolInstructionC
     private static String fingerprint(List<FieldDescriptionRow> rows, boolean includeLabel) {
         StringBuilder builder = new StringBuilder();
         rows.stream()
-                .map(row -> includeLabel
+                .map(row -> (includeLabel
                         ? row.path() + "|" + row.type() + "|" + row.label() + "|" + row.required()
                         + "|" + row.forwardName()
                         : row.path() + "|" + row.type() + "|" + row.required() + "|" + row.forwardName())
+                        + "|" + conditionText(row))
                 .sorted()
                 .forEach(item -> builder.append(item).append(';'));
         return builder.toString();
@@ -335,6 +337,28 @@ public class EntityRpcProtocolInstructionCatalog implements ProtocolInstructionC
 
     private static String stringOf(Object raw) {
         return raw == null ? "" : String.valueOf(raw).trim();
+    }
+
+    /**
+     * 读字段说明上的条件必填。没有这一段，或对照路径、对照值缺一，就当没有条件。
+     */
+    private static FieldDescriptionRow.RequiredWhen readRequiredWhen(Object raw) {
+        if (!(raw instanceof Map<?, ?> when)) {
+            return null;
+        }
+        String path = stringOf(when.get("path"));
+        if (path.isBlank() || !when.containsKey("equals")) {
+            return null;
+        }
+        return new FieldDescriptionRow.RequiredWhen(path, when.get("equals"));
+    }
+
+    private static String conditionText(FieldDescriptionRow row) {
+        FieldDescriptionRow.RequiredWhen when = row.requiredWhen();
+        if (when == null) {
+            return "";
+        }
+        return when.path() + "=" + when.expected();
     }
 
     private static boolean boolOf(Object raw, boolean defaultValue) {

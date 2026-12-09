@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * 还没保存过菜单时，各租户顶栏共用的排法。
- * 负责：按已开通页面排出一级名称和下面的页面。管廊管理下面分设备、构筑物、管线、客户管理。安防下面再分人防、通信、技防。告警记录、告警规则、告警策略、告警联动排在告警管理。某一组一页都没开通时，这一级不出现。
+ * 负责：按已开通页面排出一级名称和下面的页面。管线管理下面是管线、管网管理、管线构筑物。管廊管理下面分设备、构筑物、管线、客户管理。安防下面再分人防、通信、技防。告警记录、告警规则、告警策略、告警联动排在告警管理。某一组一页都没开通时，这一级不出现。
  * 不负责：写入租户菜单表。租户管理员以后在菜单管理里改的顺序，以他保存的那份为准。
  * 平台扩展配置、系统账号、站场地理信息核对不在这份排法里。要给某个租户看时，再从菜单管理拖进去。
  * 维修任务、维修排期、维修记录不单列。维修过程在工单里，设备上看到的是维修工单。
@@ -30,6 +30,10 @@ final class TenantPortalMenuTemplate {
     /** 一级顺序。自己就是页面的，下面不再挂页面。 */
     private static final List<Slot> SLOTS = List.of(
             Slot.page("场站实时监控", "live-monitor"),
+            Slot.group("管线管理",
+                    Slot.page("管线", "line-pipeline"),
+                    Slot.page("管网管理", "line-pipe"),
+                    Slot.page("管线构筑物", "line-structure")),
             Slot.group("管廊管理",
                     Slot.group("设备",
                             Slot.page("设备台账", "equipment-ledger"),
@@ -88,14 +92,21 @@ final class TenantPortalMenuTemplate {
                     Slot.page("巡检", "security-patrol")),
             Slot.group("应急",
                     Slot.page("应急事件列表", "emergency-event"),
+                    Slot.page("应急事件接报", "emergency-event-intake"),
                     Slot.page("应急预案", "emergency-plan"),
+                    Slot.page("应急指挥机构配置", "emergency-command-roster"),
+                    Slot.page("紧急通讯录", "emergency-contact"),
                     Slot.page("自定义表单", "emergency-custom-form"),
                     Slot.page("应急资源", "emergency-resource-map")),
             Slot.group("作业管理",
+                    Slot.page("作业申请", "work-apply"),
                     Slot.page("人员资质", "work-person-certificate"),
-                    Slot.page("外部施工人员", "work-external-worker"),
                     Slot.page("作业许可", "work-permit"),
                     Slot.page("现场作业记录", "work-field-record")),
+            Slot.group("人员、资质管理",
+                    Slot.page("单位", "work-external-contractor"),
+                    Slot.page("资质", "work-unit-qualification"),
+                    Slot.page("人员", "work-external-worker")),
             Slot.group("告警管理",
                     Slot.page("告警记录", "security-alarm"),
                     Slot.page("告警规则", "security-alarm-rule"),

@@ -39,8 +39,8 @@ import cn.cheers.x.module.platform.runtime.api.dto.RuntimePersistReqDTO;
 import cn.cheers.x.module.platform.runtime.api.dto.RuntimeSlotReleaseReqDTO;
 import cn.cheers.x.module.platform.runtime.enums.RuntimeSlotReleaseMode;
 import cn.cheers.x.module.platform.scheduling.engine.SchedulingEngine;
-import cn.cheers.x.workorder.api.WorkOrderApi;
-import cn.cheers.x.workorder.api.dto.WorkOrderCreateReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.WorkOrderCatalogWriteRpcApi;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.dto.WorkOrderCatalogCreateReqDTO;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -67,6 +67,8 @@ import static cn.cheers.x.framework.common.exception.util.ServiceExceptionUtil.e
 import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.ORCHESTRATION_PHASE_HANDLER_MISSING;
 import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_REPLAN_REMAINING_STOPS_REQUIRED;
 import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_REPLAN_SOURCE_JOB_REQUIRED;
+import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_DISPATCH_FACILITY_REQUIRED;
+import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_DISPATCH_TEAM_REQUIRED;
 import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_RUN_MAPPING_PROFILE_REQUIRED;
 import static cn.cheers.x.module.platform.orchestration.enums.ErrorCodeConstants.SCHEDULE_RUN_SCHEDULING_SPEC_REQUIRED;
 
@@ -98,7 +100,7 @@ public class OrchestrationRunner {
     @Resource
     private MappingProfileApi mappingProfileApi;
     @Resource
-    private WorkOrderApi workOrderApi;
+    private WorkOrderCatalogWriteRpcApi workOrderCatalogWriteRpcApi;
     @Resource
     private MaintenanceApi maintenanceApi;
     @Resource
@@ -612,21 +614,39 @@ public class OrchestrationRunner {
         if (!Boolean.TRUE.equals(request.getDispatchWorkOrders()) || context.isDryRun()) {
             return;
         }
+        if (request.getAssigneeTeamId() == null || request.getAssigneeTeamId() <= 0) {
+            throw exception(SCHEDULE_DISPATCH_TEAM_REQUIRED);
+        }
+        if (context.getFacilityId() == null || context.getFacilityId() <= 0) {
+            throw exception(SCHEDULE_DISPATCH_FACILITY_REQUIRED);
+        }
         String scope = StringUtils.hasText(request.getScope()) ? request.getScope() : "inspection";
+        // 现场作业标准仍在中台核对。步骤列表抄到工单目录，状态由目录的新建操作写入。
         Long standardId = resolveDispatchStandardId(request, scope);
+        String stepsJson = loadPublishedSteps(standardId);
         for (ScheduleSlotDTO slot : context.getSlots()) {
-            WorkOrderCreateReqDTO dto = new WorkOrderCreateReqDTO();
+            WorkOrderCatalogCreateReqDTO dto = new WorkOrderCatalogCreateReqDTO();
             dto.setScope(scope);
             dto.setTitle("WO-" + slot.getSlotId());
-            dto.setStandardId(standardId);
+            dto.setAssigneeTeamId(request.getAssigneeTeamId());
+            dto.setFacilityId(context.getFacilityId());
             dto.setAssetId(request.getAssetId());
             dto.setAssetTypeCode(request.getAssetTypeCode());
-            dto.setFrequencyCode(request.getFrequencyCode());
-            dto.setRuntimeJobId(context.getRuntimeJobId());
-            dto.setScheduleSlotId(slot.getSlotId());
-            dto.setBusinessKey(slot.getWorkId());
-            workOrderIds.add(workOrderApi.create(dto).getCheckedData());
+            dto.setStepSnapshotJson(stepsJson);
+            workOrderIds.add(workOrderCatalogWriteRpcApi.create(dto).getCheckedData());
         }
+    }
+
+    /** 已发布标准上的步骤列表。标准不存在或没有步骤时，工单上就没有可勾步骤。 */
+    private String loadPublishedSteps(Long standardId) {
+        if (standardId == null || standardId <= 0) {
+            return null;
+        }
+        var result = maintenanceApi.getPublishedStandard(standardId);
+        if (result == null || result.getData() == null || !StringUtils.hasText(result.getData().getStepsJson())) {
+            return null;
+        }
+        return result.getData().getStepsJson();
     }
 
     private Long resolveDispatchStandardId(ScheduleRunRequest request, String scope) {

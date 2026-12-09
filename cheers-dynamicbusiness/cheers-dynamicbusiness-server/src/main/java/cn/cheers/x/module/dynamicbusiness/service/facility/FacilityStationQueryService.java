@@ -1,6 +1,6 @@
 package cn.cheers.x.module.dynamicbusiness.service.facility;
 
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.framework.tenant.TenantPhysicalTableNames;
 import jakarta.annotation.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;

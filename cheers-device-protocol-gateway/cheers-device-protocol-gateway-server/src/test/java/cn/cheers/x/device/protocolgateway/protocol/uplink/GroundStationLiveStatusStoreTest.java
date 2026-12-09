@@ -37,7 +37,7 @@ class GroundStationLiveStatusStoreTest {
     @Test
     void readsElectricityFromTimedStatusResult() {
         GroundStationLiveStatusStore store = new GroundStationLiveStatusStore(new ObjectMapper());
-        store.remember("dev-1", 500103, "{\"opcode\":500103,\"result\":{\"electricity\":\"80\"}}");
+        store.remember("dev-1", 500103, "{\"opcode\":500103,\"result\":{\"opcode\":200501,\"result\":{\"electricity\":\"80\"}}}");
 
         assertEquals("80", store.latest("dev-1").electricity());
     }

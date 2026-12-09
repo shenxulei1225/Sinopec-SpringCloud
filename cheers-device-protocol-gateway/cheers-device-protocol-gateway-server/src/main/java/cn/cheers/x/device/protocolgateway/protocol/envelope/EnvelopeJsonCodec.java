@@ -135,19 +135,27 @@ public class EnvelopeJsonCodec {
     }
 
     /**
-     * 组一包心跳 JSON（原字段 + time，操作码 500105）。通信层收设备心跳不再调用；保留给联调或设备侧参考。
+     * 地面站心跳的回包。原包其它字段保留，操作码仍是 500105，时间改成平台当前的毫秒时间戳。
+     * 地面站用毫秒判断这包是不是刚回的。写成秒时，它不重置断线计时，大约 12 秒拆掉连接，并把这包当成普通指令再回 500106。
+     * 不编成回执 500106。
      */
-    public String encodeHeartbeatEcho(String payloadJson, long epochSeconds) {
-        try {
-            JsonNode root = objectMapper.readTree(payloadJson);
-            Map<String, Object> echo = objectMapper.convertValue(root, new TypeReference<>() {
+    public String encodeHeartbeatReply(String payloadJson, long epochMillis) {
+        Map<String, Object> root = new LinkedHashMap<>();
+        JsonNode incoming = readRoot(payloadJson);
+        if (incoming.isObject()) {
+            incoming.fields().forEachRemaining(entry -> {
+                if ("time".equals(entry.getKey()) || "opcode".equals(entry.getKey())) {
+                    return;
+                }
+                root.put(entry.getKey(), objectMapper.convertValue(entry.getValue(), Object.class));
             });
-            echo.put("time", epochSeconds);
-            echo.put("opcode", TransportOpcode.HEARTBEAT.code());
-            return write(echo, "序列化心跳失败");
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("解析心跳报文失败", e);
         }
+        root.put("opcode", TransportOpcode.HEARTBEAT.code());
+        if (!root.containsKey("msgId")) {
+            root.put("msgId", "");
+        }
+        root.put("time", epochMillis);
+        return write(root, "序列化心跳回包失败");
     }
 
     private JsonNode readRoot(String payloadJson) {

@@ -53,6 +53,15 @@ public interface TaskExecutionSessionApi {
     @Operation(summary = "删除一条还没开始的执行账及其步骤")
     CommonResult<Boolean> deletePending(@RequestParam("executionRecordId") Long executionRecordId);
 
+    /**
+     * 这条任务上还没开跑的执行账编号。
+     * 更新任务用来删掉旧的待执行，再按这一页的新计划重写。已经开跑的不在这份名单里。
+     * 不读协议对接。
+     */
+    @GetMapping(PREFIX + "/pending-ids")
+    @Operation(summary = "列出这条任务上还没开跑的执行账编号")
+    CommonResult<List<Long>> listPendingRecordIds(@RequestParam("taskId") Long taskId);
+
     @PostMapping(PREFIX + "/append-process")
     @Operation(summary = "往这次执行的账里记一条过程")
     CommonResult<TaskExecutionAppendProcessRespDTO> appendProcess(

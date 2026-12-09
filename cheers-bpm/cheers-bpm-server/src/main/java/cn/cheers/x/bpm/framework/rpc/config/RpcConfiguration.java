@@ -2,6 +2,7 @@ package cn.cheers.x.bpm.framework.rpc.config;
 
 import cn.cheers.x.bpm.api.event.CrmContractStatusListener;
 import cn.cheers.x.bpm.api.event.CrmReceivableStatusListener;
+import cn.cheers.x.bpm.api.event.WorkPermitAuditStatusListener;
 import cn.cheers.x.module.dynamicbusiness.api.directory.DepartmentDirectoryApi;
 import cn.cheers.x.module.dynamicbusiness.api.directory.UserAccountApi;
 import cn.cheers.x.system.api.dept.PostApi;
@@ -33,6 +34,12 @@ public class RpcConfiguration {
     @ConditionalOnMissingBean(name = "crmContractStatusListener")
     public CrmContractStatusListener crmContractStatusListener() {
         return new CrmContractStatusListener();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(name = "workPermitAuditStatusListener")
+    public WorkPermitAuditStatusListener workPermitAuditStatusListener() {
+        return new WorkPermitAuditStatusListener();
     }
 
 }

@@ -6,7 +6,7 @@ import cn.cheers.x.module.dynamicbusiness.controller.admin.entity.vo.FieldFilter
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.datapermission.CatalogOwnershipDO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.datapermission.UserDataScopeDO;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.cataloggrant.CatalogRoleGrantMapper;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.framework.entity.EntityTableNameHandler;
 import cn.cheers.x.module.dynamicbusiness.service.department.DepartmentOrganizationCodes;
 import cn.cheers.x.module.dynamicbusiness.service.department.DepartmentOwnerRules;
@@ -60,6 +60,7 @@ import java.util.Set;
  * </ul>
  *
  * 列表、详情、写入在数据范围之后，再交给 {@link CatalogBusinessEnablementGate} 核对这场站有没有开通这本目录所属业务。
+ * 部门列表已经按所属组织收窄时，不再用场站开通把所在场站为空的部门丢掉。
  * 不负责：功能授权本身（见 {@code CatalogAccess}）；写任何数据；补归属声明或归属字段值。
  */
 @Service
@@ -143,13 +144,22 @@ public class DataScopeQueryService {
         return ScopedFilters.of(next);
     }
 
-    /** 数据范围收窄之后，再去掉所在场站没开通这项业务的记录。 */
+    /**
+     * 数据范围收窄之后，再去掉所在场站没开通这项业务的记录。
+     * 部门可以挂在组织上、所在场站为空。这次列表已经按所属组织收窄时，不再用场站开通把这些部门丢掉。
+     * 登录人的数据范围仍然先收窄。挂在场站上的部门，没有按所属组织筛时，仍按场站开通收窄。
+     */
     private ScopedFilters applyEnablement(String catalog, ScopedFilters scoped) {
         if (scoped.nothingVisible() || isSystemCall()) {
             return scoped;
         }
         ListCut cut = catalogBusinessEnablementGate.listCut(catalog);
         if (!cut.apply()) {
+            return scoped;
+        }
+        if (DEPARTMENT.equals(catalog)
+                && "facility_id".equals(cut.fieldCode())
+                && asksForOneOrganization(scoped.filters())) {
             return scoped;
         }
         if (cut.allowedIds().isEmpty()) {
@@ -647,6 +657,26 @@ public class DataScopeQueryService {
             union.addAll(condition.allowedIds());
         }
         return union;
+    }
+
+    /**
+     * 这次列表已经点明所属组织。
+     * 组织上的部门没有所在场站。场站开通条件认的是所在场站，用在这里会把整份部门列表滤空。
+     */
+    private static boolean asksForOneOrganization(List<FieldFilterReqVO> filters) {
+        if (filters == null) {
+            return false;
+        }
+        for (FieldFilterReqVO filter : filters) {
+            if (filter == null || !DepartmentOrganizationCodes.FIELD_CODE.equals(filter.getFieldCode())) {
+                continue;
+            }
+            String op = filter.getOp() == null ? "" : filter.getOp().trim().toUpperCase(java.util.Locale.ROOT);
+            if ("EQ".equals(op) || "IN".equals(op)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static FieldFilterReqVO inFilter(String field, List<Long> ids) {

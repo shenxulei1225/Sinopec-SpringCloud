@@ -1,5 +1,6 @@
 package cn.cheers.x.system.service.mail;
 
+import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.common.pojo.PageResult;
 import cn.cheers.x.framework.common.util.object.BeanUtils;
 import cn.cheers.x.system.controller.admin.mail.vo.account.MailAccountPageReqVO;
@@ -12,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
@@ -39,6 +41,9 @@ public class MailAccountServiceImpl implements MailAccountService {
 
     @Override
     public Long createMailAccount(MailAccountSaveReqVO createReqVO) {
+        if (!StringUtils.hasText(createReqVO.getPassword())) {
+            throw new ServiceException(400, "请填写邮箱授权码");
+        }
         MailAccountDO account = BeanUtils.toBean(createReqVO, MailAccountDO.class);
         mailAccountMapper.insert(account);
         return account.getId();
@@ -50,8 +55,12 @@ public class MailAccountServiceImpl implements MailAccountService {
         // 校验是否存在
         validateMailAccountExists(updateReqVO.getId());
 
-        // 更新
+        // 授权码留空时保留原来的。页面不回传授权码。
         MailAccountDO updateObj = BeanUtils.toBean(updateReqVO, MailAccountDO.class);
+        if (!StringUtils.hasText(updateReqVO.getPassword())) {
+            MailAccountDO current = mailAccountMapper.selectById(updateReqVO.getId());
+            updateObj.setPassword(current.getPassword());
+        }
         mailAccountMapper.updateById(updateObj);
     }
 

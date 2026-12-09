@@ -123,6 +123,14 @@ public class EntityCoreServiceImpl implements EntityCoreService {
     }
 
     @Override
+    public void physicalDelete(Long id, String entityTypeCode) {
+        if (id == null || entityTypeCode == null || entityTypeCode.isEmpty()) {
+            throw new ServiceException(400, "参数不完整");
+        }
+        entityRepository.physicalDelete(id, entityTypeCode);
+    }
+
+    @Override
     public EntityDO get(Long id, String entityTypeCode) {
         if (id == null || entityTypeCode == null || entityTypeCode.isEmpty()) {
             return null;

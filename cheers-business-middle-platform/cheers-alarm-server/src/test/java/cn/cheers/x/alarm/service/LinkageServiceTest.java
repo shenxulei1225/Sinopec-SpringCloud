@@ -7,7 +7,7 @@ import cn.cheers.x.alarm.controller.admin.vo.linkage.*;
 import cn.cheers.x.alarm.dal.dataobject.AlarmDO;
 import cn.cheers.x.alarm.dal.dataobject.LinkageExecutionDO;
 import cn.cheers.x.alarm.dal.dataobject.LinkageRuleDO;
-import cn.cheers.x.alarm.dal.mysql.AlarmMapper;
+import cn.cheers.x.alarm.service.alarm.AlarmCatalogReader;
 import cn.cheers.x.alarm.dal.mysql.LinkageExecutionMapper;
 import cn.cheers.x.alarm.dal.mysql.LinkageRuleMapper;
 import cn.cheers.x.alarm.enums.*;
@@ -48,8 +48,16 @@ public class LinkageServiceTest extends BaseDbUnitTest {
     @Resource
     private LinkageExecutionMapper linkageExecutionMapper;
 
-    @Resource
-    private AlarmMapper alarmMapper;
+    @MockitoBean
+    private AlarmCatalogReader alarmCatalogReader;
+
+    private long nextCatalogId = 1000L;
+
+    /** 联动只按编号读告警目录。测试里给一个编号，并让读目录返回这条。 */
+    private void inCatalog(AlarmDO alarm) {
+        alarm.setId(nextCatalogId++);
+        org.mockito.Mockito.when(alarmCatalogReader.read(alarm.getId())).thenReturn(alarm);
+    }
 
     @MockitoBean
     private AlarmAuditService alarmAuditService;
@@ -188,9 +196,9 @@ public class LinkageServiceTest extends BaseDbUnitTest {
     @Test
     @DisplayName("测试查询告警的联动执行记录")
     void testGetLinkageExecutionsByAlarmId() {
-        // 准备：创建告警
+        // 准备：告警目录里的一条告警
         AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
+        inCatalog(alarm);
         
         // 准备：创建联动执行记录
         LinkageExecutionDO execution1 = AlarmTestDataBuilder.buildLinkageExecutionDO()
@@ -238,9 +246,9 @@ public class LinkageServiceTest extends BaseDbUnitTest {
     @Test
     @DisplayName("测试联动执行重试 - 达到最大重试次数")
     void testRetryLinkageExecution_MaxRetryReached() {
-        // 准备：创建告警
+        // 准备：告警目录里的一条告警
         AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
+        inCatalog(alarm);
         
         // 准备：创建已达到最大重试次数的执行记录
         LinkageExecutionDO execution = AlarmTestDataBuilder.buildLinkageExecutionDO()
@@ -258,9 +266,9 @@ public class LinkageServiceTest extends BaseDbUnitTest {
     @Test
     @DisplayName("测试联动执行重试 - 状态不允许重试")
     void testRetryLinkageExecution_InvalidStatus() {
-        // 准备：创建告警
+        // 准备：告警目录里的一条告警
         AlarmDO alarm = AlarmTestDataBuilder.createPendingAlarmDO();
-        alarmMapper.insert(alarm);
+        inCatalog(alarm);
         
         // 准备：创建成功状态的执行记录（不能重试）
         LinkageExecutionDO execution = AlarmTestDataBuilder.buildLinkageExecutionDO()

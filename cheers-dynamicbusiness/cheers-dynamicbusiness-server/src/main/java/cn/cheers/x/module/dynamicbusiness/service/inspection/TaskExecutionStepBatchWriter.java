@@ -8,13 +8,14 @@ import cn.cheers.x.module.dynamicbusiness.dal.dataobject.category.CategoryEntity
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityDO;
 import cn.cheers.x.module.dynamicbusiness.dal.dataobject.model.ModelDO;
 import cn.cheers.x.module.dynamicbusiness.dal.mysql.model.ModelMapper;
-import cn.cheers.x.module.dynamicbusiness.framework.facility.FacilityOwningFieldCodes;
+import cn.cheers.x.module.dynamicbusiness.api.facility.FacilityOwningFieldCodes;
 import cn.cheers.x.module.dynamicbusiness.service.category.CategoryEntityLinkService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityCacheEvictionService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityDedicatedColumnService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.EntityService;
 import cn.cheers.x.module.dynamicbusiness.service.entity.refcategory.EntityRefCategoryCategoryProjectionService;
 import cn.cheers.x.module.dynamicbusiness.service.execution.ExecutionAccountStepTree;
+import cn.cheers.x.module.dynamicbusiness.service.operation.DefaultOperationRules;
 import cn.hutool.core.util.IdUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -24,11 +25,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 生成任务时一次写下本批待执行账。
  * <p>管什么：每笔执行账一行。步骤图写在这行的 step_tree_json。所属场站只写在场站列（场站分类筛选直接查该列）。
  * <p>不管什么：不把步骤拆成步骤行，不把所属场站写入实体关系表或分类-实体关联表，不重算步骤图。
+ * 待执行状态不在这里写。写入前走这本目录的默认「新建」，由它写成待执行。
  */
 @Component
 @RequiredArgsConstructor
@@ -40,6 +43,7 @@ public class TaskExecutionStepBatchWriter {
     private final EntityService entityService;
     private final ModelMapper modelMapper;
     private final EntityCacheEvictionService entityCacheEvictionService;
+    private final DefaultOperationRules defaultOperationRules;
 
     /**
      * 所属场站只写在场站列。不写入实体关系表，也不写分类-实体关联行。
@@ -91,7 +95,6 @@ public class TaskExecutionStepBatchWriter {
             Map<String, Object> custom = new LinkedHashMap<>();
             custom.put("task_id", taskDefinitionId);
             custom.put("pending_execution_id", account.pendingRef().trim());
-            custom.put("execution_status", "pending");
             if (StringUtils.hasText(account.plannedStart())) {
                 custom.put("planned_start", account.plannedStart().trim());
             }
@@ -101,10 +104,12 @@ public class TaskExecutionStepBatchWriter {
             }
             custom.put("gap_codes", List.of());
             ExecutionAccountStepTree.putFrozen(custom, stepTree);
-            row.setCustomFields(custom);
-            rows.add(row);
             Map<String, Object> columns = new LinkedHashMap<>();
             columns.put(FacilityOwningFieldCodes.FIELD_CODE, facilityId);
+            defaultOperationRules.beforeCreate(recordType, modelId, columns, custom,
+                    Set.of(FacilityOwningFieldCodes.FIELD_CODE));
+            row.setCustomFields(custom);
+            rows.add(row);
             physical.add(columns);
         }
         List<Long> ids = entityDedicatedColumnService.insertEntityRows(rows, physical);

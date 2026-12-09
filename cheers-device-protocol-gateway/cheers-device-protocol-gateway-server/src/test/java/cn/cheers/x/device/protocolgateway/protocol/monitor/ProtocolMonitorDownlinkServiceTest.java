@@ -1,7 +1,10 @@
 package cn.cheers.x.device.protocolgateway.protocol.monitor;
 
 import cn.cheers.x.device.protocolgateway.api.dto.ProtocolMonitorDownlinkResultDTO;
+import cn.cheers.x.device.protocolgateway.datacollection.CatalogLookup;
 import cn.cheers.x.device.protocolgateway.datacollection.DeviceRegistrationLookup;
+import cn.cheers.x.device.protocolgateway.datacollection.FieldDescriptionRow;
+import cn.cheers.x.device.protocolgateway.datacollection.ProtocolInstructionCatalog;
 import cn.cheers.x.framework.common.pojo.CommonResult;
 import cn.cheers.x.inspection.task.api.dto.PatrolGeneratedTaskDownlinkDTO;
 import cn.cheers.x.device.protocolgateway.protocol.envelope.EnvelopeJsonCodec;
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -151,6 +155,32 @@ class ProtocolMonitorDownlinkServiceTest {
         assertEquals(30, ((Number) packet.getValue().get("frequency")).intValue());
         assertEquals(100, ((Number) packet.getValue().get("total")).intValue());
         assertTrue(result.note().contains("启动定时上报"));
+    }
+
+    @Test
+    void timedReport_stopWithoutCounts_omitsThemWhenConditionDoesNotMatch() {
+        EnvelopeJsonCodec codec = mock(EnvelopeJsonCodec.class);
+        ProtocolMonitorDownlinkService service = timedReportService(codec, switchRows());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> packet = ArgumentCaptor.forClass(Map.class);
+        when(codec.encodeObject(packet.capture())).thenReturn("{\"opcode\":500102}");
+
+        service.send("dev-1", 500102, false, null, null);
+
+        assertEquals(Boolean.FALSE, packet.getValue().get("enable"));
+        assertEquals(false, packet.getValue().containsKey("frequency"));
+        assertEquals(false, packet.getValue().containsKey("total"));
+    }
+
+    @Test
+    void timedReport_startWithoutCounts_isRejectedByFieldCondition() {
+        ProtocolMonitorDownlinkService service = timedReportService(mock(EnvelopeJsonCodec.class), switchRows());
+
+        IllegalArgumentException error = assertThrows(
+                IllegalArgumentException.class,
+                () -> service.send("dev-1", 500102, true, null, null));
+
+        assertTrue(error.getMessage().contains("缺必填"));
     }
 
     @Test
@@ -507,5 +537,45 @@ class ProtocolMonitorDownlinkServiceTest {
         verify(transport, never()).sendText(anyString(), anyString());
         verify(uplink, never()).generatedTask(any());
         verify(uplink, never()).generatedTaskRecord(anyString(), anyLong());
+    }
+
+    private static ProtocolMonitorDownlinkService timedReportService(
+            EnvelopeJsonCodec codec, List<FieldDescriptionRow> rows) {
+        DeviceRegistrationLookup registration = mock(DeviceRegistrationLookup.class);
+        ProtocolMonitorDownlinkCatalog catalog = mock(ProtocolMonitorDownlinkCatalog.class);
+        DeviceTransport transport = mock(DeviceTransport.class);
+        ProtocolInstructionCatalog instructions = mock(ProtocolInstructionCatalog.class);
+        Map<String, Object> outbound = new LinkedHashMap<>();
+        outbound.put("opcode", 500102);
+        outbound.put("msgId", "");
+        outbound.put("deviceId", "");
+        outbound.put("enable", false);
+        outbound.put("frequency", 0);
+        outbound.put("total", 0);
+        when(registration.registrationOf("dev-1"))
+                .thenReturn(new DeviceRegistrationLookup.Registration("robot-ws", ""));
+        when(catalog.require("robot-ws", 500102)).thenReturn(new ProtocolMonitorDownlinkCatalog.Prepared(
+                "启动/关闭定时上报", 500102, outbound, true, null, "", "500102", "downlink"));
+        when(transport.isOnline(anyString())).thenReturn(true);
+        when(transport.sendText(eq("dev-1"), anyString())).thenReturn(true);
+        when(instructions.findVolume(500102, "robot-ws", ProtocolInstructionCatalog.VOLUME_OUTBOUND))
+                .thenReturn(CatalogLookup.found(rows));
+        return new ProtocolMonitorDownlinkService(
+                registration,
+                catalog,
+                codec,
+                transport,
+                mock(RunningTaskExchangeRecorder.class),
+                mock(InspectionDeviceUplinkApi.class),
+                mock(MissionTranslationService.class),
+                instructions);
+    }
+
+    private static List<FieldDescriptionRow> switchRows() {
+        FieldDescriptionRow.RequiredWhen whenEnable = new FieldDescriptionRow.RequiredWhen("enable", true);
+        return List.of(
+                new FieldDescriptionRow("enable", "boolean", "是否启动上报", true),
+                new FieldDescriptionRow("frequency", "integer", "上报频率（秒）", false, "", whenEnable),
+                new FieldDescriptionRow("total", "integer", "上报总次数", false, "", whenEnable));
     }
 }

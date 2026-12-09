@@ -8,8 +8,8 @@ import cn.cheers.x.maintenance.controller.admin.vo.corrective.*;
 import cn.cheers.x.maintenance.dal.dataobject.CorrectiveCaseDO;
 import cn.cheers.x.maintenance.dal.mysql.CorrectiveCaseMapper;
 import cn.cheers.x.maintenance.framework.config.MaintenanceCorrectiveProperties;
-import cn.cheers.x.workorder.api.WorkOrderApi;
-import cn.cheers.x.workorder.api.dto.WorkOrderCreateReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.WorkOrderCatalogWriteRpcApi;
+import cn.cheers.x.module.dynamicbusiness.api.workorder.dto.WorkOrderCatalogCreateReqDTO;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +35,7 @@ public class CorrectiveCaseServiceImpl implements CorrectiveCaseService {
     public static final String CLOSED = "CLOSED";
 
     @Resource private CorrectiveCaseMapper correctiveCaseMapper;
-    @Resource private WorkOrderApi workOrderApi;
+    @Resource private WorkOrderCatalogWriteRpcApi workOrderCatalogWriteRpcApi;
     @Resource private MaintenanceApi maintenanceApi;
     @Resource private CorrectiveApprovalGateway approvalGateway;
     @Resource private MaintenanceCorrectiveProperties correctiveProperties;
@@ -112,15 +112,22 @@ public class CorrectiveCaseServiceImpl implements CorrectiveCaseService {
                     .scope("corrective")
                     .build()).getCheckedData().getFieldStandardId();
         }
-        WorkOrderCreateReqDTO dto = new WorkOrderCreateReqDTO();
+        if (reqVO == null || reqVO.getAssigneeTeamId() == null || reqVO.getAssigneeTeamId() <= 0) {
+            throw exception(CORRECTIVE_DISPATCH_TEAM_REQUIRED);
+        }
+        if (reqVO.getFacilityId() == null || reqVO.getFacilityId() <= 0) {
+            throw exception(CORRECTIVE_DISPATCH_FACILITY_REQUIRED);
+        }
+        WorkOrderCatalogCreateReqDTO dto = new WorkOrderCatalogCreateReqDTO();
         dto.setScope("corrective");
         dto.setTitle(row.getTitle());
-        dto.setStandardId(standardId);
+        dto.setAssigneeTeamId(reqVO.getAssigneeTeamId());
+        dto.setFacilityId(reqVO.getFacilityId());
         dto.setAssetId(row.getAssetId());
         dto.setAssetTypeCode(row.getAssetTypeCode());
-        dto.setBusinessKey(row.getCaseNo());
-        dto.setCorrectiveCaseId(row.getId());
-        Long woId = workOrderApi.create(dto).getCheckedData();
+        dto.setWorkContent(row.getDescription());
+        dto.setStepSnapshotJson(loadPublishedSteps(standardId));
+        Long woId = workOrderCatalogWriteRpcApi.create(dto).getCheckedData();
         CorrectiveCaseDO update = new CorrectiveCaseDO();
         update.setId(id);
         update.setStatus(IN_WORK);
@@ -128,6 +135,18 @@ public class CorrectiveCaseServiceImpl implements CorrectiveCaseService {
         update.setFieldStandardId(standardId);
         correctiveCaseMapper.updateById(update);
         return woId;
+    }
+
+    /** 已发布标准上的步骤列表。没有步骤时，工单上就没有可勾步骤。 */
+    private String loadPublishedSteps(Long standardId) {
+        if (standardId == null || standardId <= 0) {
+            return null;
+        }
+        var result = maintenanceApi.getPublishedStandard(standardId);
+        if (result == null || result.getData() == null || !StringUtils.hasText(result.getData().getStepsJson())) {
+            return null;
+        }
+        return result.getData().getStepsJson();
     }
 
     @Override

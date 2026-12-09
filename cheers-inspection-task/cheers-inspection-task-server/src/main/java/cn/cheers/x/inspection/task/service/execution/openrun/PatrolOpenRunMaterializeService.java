@@ -36,8 +36,10 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static cn.cheers.x.inspection.task.service.execution.impl.InspectionDeviceUplinkServiceImpl.PATROL_RECORD_TYPE;
 import static cn.cheers.x.inspection.task.service.execution.impl.InspectionTaskStartExecutionServiceImpl.PATROL_EXEC_MODEL_CODE;
@@ -123,7 +125,11 @@ public class PatrolOpenRunMaterializeService {
         if (task == null || task.id() == null || CollectionUtils.isEmpty(slots)) {
             return;
         }
-        if (replaceUnexecuted) {
+        boolean serverIngest = task.executionDeviceBinding() != null
+                && TaskPatrolRecordingSupport.usesServerIngest(task.executionDeviceBinding().getProtocolCode());
+        // 要收流时，先等流媒体登记成功，再删还没开跑的旧待执行。连不上就留下原来的待执行。
+        boolean registerBeforeDelete = replaceUnexecuted && serverIngest;
+        if (replaceUnexecuted && !registerBeforeDelete) {
             deleteUnexecutedPlansBeforeReplace(task);
         }
         List<ScheduleSlotDTO> pendingSlots = new ArrayList<>();
@@ -132,7 +138,10 @@ public class PatrolOpenRunMaterializeService {
                 continue;
             }
             String slotId = slot.getSlotId().trim();
-            if (alreadyPending(task.id(), slotId) || hasStartedLedger(task.id(), slotId)) {
+            if (hasStartedLedger(task.id(), slotId)) {
+                continue;
+            }
+            if (!registerBeforeDelete && alreadyPending(task.id(), slotId)) {
                 continue;
             }
             if (!StringUtils.hasText(slot.getPlannedStart())) {
@@ -141,6 +150,9 @@ public class PatrolOpenRunMaterializeService {
             pendingSlots.add(slot);
         }
         if (pendingSlots.isEmpty()) {
+            if (registerBeforeDelete) {
+                deleteUnexecutedPlansBeforeReplace(task);
+            }
             return;
         }
         pendingSlots.sort(Comparator.comparing(slot -> plannedDateTime(slot.getPlannedStart())));
@@ -149,7 +161,7 @@ public class PatrolOpenRunMaterializeService {
         }
         TaskStepTreeAssembler.AssembledOpenRun assembled = assembleForTask(task);
         ExecutionDeviceBinding binding = requireCompleteBinding(task);
-        boolean serverIngest = TaskPatrolRecordingSupport.usesServerIngest(binding.getProtocolCode());
+        serverIngest = TaskPatrolRecordingSupport.usesServerIngest(binding.getProtocolCode());
         String translatedIngestUrl = serverIngest
                 ? patrolTaskRecordIngestAllocator.allocate(task.id(), pendingSlots.get(0).getSlotId().trim())
                 : null;
@@ -158,7 +170,8 @@ public class PatrolOpenRunMaterializeService {
                 PatrolMissionTranslateService.materializeStorageKey(task.id()),
                 translatedIngestUrl);
         Map<String, Long> written = serverIngest
-                ? materializeIngestSnapshots(task, pendingSlots, binding, assembled, committed, translatedIngestUrl)
+                ? materializeIngestSnapshots(
+                        task, pendingSlots, binding, assembled, committed, translatedIngestUrl, registerBeforeDelete)
                 : materializeSlotsSharedSnapshot(task, pendingSlots, binding, assembled, committed);
         patrolTaskEntityStore.putPendingExecutionRecordIds(task.id(), written);
     }
@@ -166,6 +179,7 @@ public class PatrolOpenRunMaterializeService {
     /**
      * 东古、机器人：指令只翻译一次。每个执行点仍有自己的收流地址。
      * 先把这条任务不再使用的旧收流名字从流媒体拿掉，再登记本批计划点。已经开始或已经执行的名字留下。
+     * 流媒体收下名字之后，才删还没开跑的旧待执行，再写这一页的新待执行。连不上时旧待执行还在。
      * 然后把已翻译报文里的那一个地址换成该点的地址。不重新翻译，也不另生成航线。
      */
     private Map<String, Long> materializeIngestSnapshots(
@@ -174,13 +188,17 @@ public class PatrolOpenRunMaterializeService {
             ExecutionDeviceBinding binding,
             TaskStepTreeAssembler.AssembledOpenRun assembled,
             MissionTranslateCommitRespDTO committed,
-            String translatedIngestUrl) {
+            String translatedIngestUrl,
+            boolean deleteUnexecutedAfterRegister) {
         List<String> streamNames = new ArrayList<>();
         for (ScheduleSlotDTO slot : pendingSlots) {
             streamNames.add(patrolTaskRecordIngestAllocator.streamName(task.id(), slot.getSlotId().trim()));
         }
         streamNames.addAll(streamNamesStillInUse(task.id()));
         go2RtcStreamRegistrar.replaceTaskReceiveSlots(task.id(), streamNames);
+        if (deleteUnexecutedAfterRegister) {
+            deleteUnexecutedPlansBeforeReplace(task);
+        }
         Map<String, Long> written = new LinkedHashMap<>();
         for (ScheduleSlotDTO slot : pendingSlots) {
             String slotId = slot.getSlotId().trim();
@@ -386,35 +404,60 @@ public class PatrolOpenRunMaterializeService {
     }
 
     /**
-     * 再次生成待执行账之前，删掉这条任务上还没开始的旧执行账。
-     * 已经开始或已经执行的留下。
+     * 再次生成待执行之前，删掉这条任务上还没开跑的旧执行账。
+     * 任务上记下的对照，以及对照丢了但账上仍标着这条任务、状态还是待执行的，都删。
+     * 已经开跑或已经结束的留下。
      * 账已经不在时，清掉任务上还指着旧编号的那一格，继续写新的待执行账。
+     * 不读协议对接的名单。
      */
     private void deleteUnexecutedPlansBeforeReplace(PatrolTaskDraft task) {
         Map<String, Long> existing = patrolTaskEntityStore.pendingExecutionRecordIds(task.id());
-        if (existing == null || existing.isEmpty()) {
-            return;
+        if (existing == null) {
+            existing = Map.of();
         }
+        Set<Long> stillPending = new LinkedHashSet<>(listPendingRecordIds(task.id()));
         List<String> removedSlots = new ArrayList<>();
         for (Map.Entry<String, Long> entry : existing.entrySet()) {
             EntityRespDTO record = optionalRecord(entry.getValue());
             if (record == null) {
                 removedSlots.add(entry.getKey());
+                stillPending.remove(entry.getValue());
                 continue;
             }
             if (!isPending(record)) {
+                stillPending.remove(entry.getValue());
                 continue;
             }
-            CommonResult<Boolean> deleted = taskExecutionSessionApi.deletePending(entry.getValue());
-            if (deleted == null || !deleted.isSuccess()) {
-                throw ServiceExceptionUtil.invalidParamException(
-                        deleted != null && StringUtils.hasText(deleted.getMsg())
-                                ? deleted.getMsg()
-                                : "删除原待执行账失败");
-            }
+            deletePendingOrThrow(entry.getValue());
             removedSlots.add(entry.getKey());
+            stillPending.remove(entry.getValue());
+        }
+        for (Long recordId : stillPending) {
+            deletePendingOrThrow(recordId);
         }
         patrolTaskEntityStore.dropPendingExecutionSlots(task.id(), removedSlots);
+    }
+
+    /** 这条任务上还没开跑的执行账。对照丢了时，更新任务仍要删掉它们。 */
+    private List<Long> listPendingRecordIds(Long taskId) {
+        CommonResult<List<Long>> listed = taskExecutionSessionApi.listPendingRecordIds(taskId);
+        if (listed == null || !listed.isSuccess() || listed.getData() == null) {
+            throw ServiceExceptionUtil.invalidParamException(
+                    listed != null && StringUtils.hasText(listed.getMsg())
+                            ? listed.getMsg()
+                            : "读不到这条任务还没开跑的待执行");
+        }
+        return listed.getData();
+    }
+
+    private void deletePendingOrThrow(Long recordId) {
+        CommonResult<Boolean> deleted = taskExecutionSessionApi.deletePending(recordId);
+        if (deleted == null || !deleted.isSuccess()) {
+            throw ServiceExceptionUtil.invalidParamException(
+                    deleted != null && StringUtils.hasText(deleted.getMsg())
+                            ? deleted.getMsg()
+                            : "删除原待执行账失败");
+        }
     }
 
     private boolean alreadyPending(Long taskId, String slotId) {

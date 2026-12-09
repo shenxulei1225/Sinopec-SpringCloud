@@ -52,6 +52,10 @@ import cn.cheers.x.framework.security.core.util.SecurityFrameworkUtils;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
+
+import java.util.function.BooleanSupplier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -117,6 +121,8 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
     private EntityTypeMapper entityTypeMapper;
     @Resource
     private ObjectMapper objectMapper;
+    @Resource
+    private JdbcTemplate jdbcTemplate;
 
     @Override
     public List<BusinessCapabilitySummaryRespVO> listCapabilitySummaries(String businessCategory) {
@@ -1052,7 +1058,53 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
                 context.groups(),
                 context.refResolveContext(),
                 platformFieldLabels);
+        omitPlatformStatusWhenCatalogHidesIt(entityTypeCode, root);
         return toJson(root);
+    }
+
+    /**
+     * 详情栏关掉「标题后显示启用」时，新建和编辑也不再出现启用或禁用。
+     * 记录上的状态列仍在，表单不拿这一格当这本目录的业务状态。
+     */
+    private void omitPlatformStatusWhenCatalogHidesIt(String entityTypeCode, Map<String, Object> root) {
+        if (catalogShowsPlatformStatus(entityTypeCode)) {
+            return;
+        }
+        Object raw = root.get("baseFieldDefs");
+        if (!(raw instanceof List<?> defs)) {
+            return;
+        }
+        defs.removeIf(item -> item instanceof Map<?, ?> map && "status".equals(map.get("fieldKey")));
+    }
+
+    /** 没写详情栏，或没写这一项时，仍显示启用。只有明确关掉才从来。 */
+    private boolean catalogShowsPlatformStatus(String entityTypeCode) {
+        EntityTypeDO type = entityTypeMapper.selectByCode(entityTypeCode);
+        if (type == null || type.getDataLayoutId() == null) {
+            return true;
+        }
+        String props = jdbcTemplate.query(
+                """
+                SELECT component.props
+                FROM dm_data_tab_layout layout
+                LEFT JOIN platformresource.pr_component_props component
+                  ON component.id = layout.props_id AND component.deleted = false
+                WHERE layout.layout_id = ? AND layout.column_kind = 'DETAIL' AND layout.deleted = false
+                ORDER BY layout.id
+                LIMIT 1
+                """,
+                rs -> rs.next() ? rs.getString(1) : null,
+                type.getDataLayoutId());
+        if (!StringUtils.hasText(props)) {
+            return true;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(props);
+            JsonNode flag = node.get("showStatusAfterTitle");
+            return flag == null || !flag.isBoolean() || flag.booleanValue();
+        } catch (JsonProcessingException ex) {
+            return true;
+        }
     }
 
     /**
@@ -1133,6 +1185,7 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
                     groups,
                     sharedRefContext,
                     platformLabelsByEntityType.getOrDefault(formFieldEntityTypeCode, Map.of()));
+            omitPlatformStatusWhenCatalogHidesIt(formFieldEntityTypeCode, root);
             upsertModelCrudForm(registryEntityTypeCode, model.getId(), toJson(root), version);
         }
     }
@@ -1294,7 +1347,8 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
      * 能力全集 UPSERT。
      *
      * <p>读投影缺失时会触发重建；多请求并发时两边都可能看到「尚无行」并 insert。
-     * 唯一键冲突时改走 update，避免把并发写成「系统异常」。</p>
+     * 唯一键冲突时回到保存点再 update，避免把并发写成「系统异常」。</p>
+     * <p>禁止：冲突后仍在已失败的事务里继续查询。PostgreSQL 会拒绝后续语句，页面就只看到系统异常。</p>
      * <p>禁止：把冲突吞掉后不写内容，假装重建成功。</p>
      */
     private void upsertCapabilityFull(
@@ -1310,19 +1364,18 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
         data.setVersion(version);
         if (existing == null) {
             fillInsertAuditFields(data);
-            try {
-                businessCapabilityMapper.insert(data);
-            } catch (DuplicateKeyException race) {
+            insertOrUpdateAfterDuplicate(() -> businessCapabilityMapper.insert(data), () -> {
                 BusinessCapabilityDO raced = businessCapabilityMapper.selectByEntityTypeCode(entityTypeCode);
                 if (raced == null) {
-                    throw race;
+                    return false;
                 }
                 log.info("[upsertCapabilityFull][并发插入冲突，改更新][entityTypeCode={}]", entityTypeCode);
                 raced.setBusinessCategory(businessCategory);
                 raced.setCapabilityFull(fullJson);
                 raced.setVersion(version);
                 businessCapabilityMapper.updateById(raced);
-            }
+                return true;
+            });
         } else {
             businessCapabilityMapper.updateById(data);
         }
@@ -1349,20 +1402,19 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
         data.setVersion(version);
         if (existing == null) {
             fillInsertAuditFields(data);
-            try {
-                capabilityComponentProjectionMapper.insert(data);
-            } catch (DuplicateKeyException race) {
+            insertOrUpdateAfterDuplicate(() -> capabilityComponentProjectionMapper.insert(data), () -> {
                 CapabilityComponentProjectionDO raced = capabilityComponentProjectionMapper
                         .selectByEntityTypeComponentAndDataKind(entityTypeCode, componentCode, dataKind);
                 if (raced == null) {
-                    throw race;
+                    return false;
                 }
                 log.info("[upsertProjection][并发插入冲突，改更新][entityTypeCode={}][componentCode={}][dataKind={}]",
                         entityTypeCode, componentCode, dataKind);
                 raced.setComponentInterface(projectionJson);
                 raced.setVersion(version);
                 capabilityComponentProjectionMapper.updateById(raced);
-            }
+                return true;
+            });
         } else {
             capabilityComponentProjectionMapper.updateById(data);
         }
@@ -1383,22 +1435,39 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
         data.setVersion(version);
         if (existing == null) {
             fillInsertAuditFields(data);
-            try {
-                modelCrudFormDefinitionMapper.insert(data);
-            } catch (DuplicateKeyException race) {
+            insertOrUpdateAfterDuplicate(() -> modelCrudFormDefinitionMapper.insert(data), () -> {
                 ModelCrudFormDefinitionDO raced = modelCrudFormDefinitionMapper
                         .selectByEntityTypeAndModel(entityTypeCode, modelId);
                 if (raced == null) {
-                    throw race;
+                    return false;
                 }
                 log.info("[upsertModelCrudForm][并发插入冲突，改更新][entityTypeCode={}][modelId={}]",
                         entityTypeCode, modelId);
                 raced.setCrudFormFields(formJson);
                 raced.setVersion(version);
                 modelCrudFormDefinitionMapper.updateById(raced);
-            }
+                return true;
+            });
         } else {
             modelCrudFormDefinitionMapper.updateById(data);
+        }
+    }
+
+    /**
+     * 插入。另一路已经写入同一条时，回到保存点再更新。
+     * 保存点之前的语句仍然有效。冲突本身不把整次打开页面打成系统异常。
+     * 更新没有找到已有行时，仍把冲突抛出。
+     */
+    private void insertOrUpdateAfterDuplicate(Runnable insert, BooleanSupplier updateExisting) {
+        Object savepoint = TransactionAspectSupport.currentTransactionStatus().createSavepoint();
+        try {
+            insert.run();
+            TransactionAspectSupport.currentTransactionStatus().releaseSavepoint(savepoint);
+        } catch (DuplicateKeyException race) {
+            TransactionAspectSupport.currentTransactionStatus().rollbackToSavepoint(savepoint);
+            if (!updateExisting.getAsBoolean()) {
+                throw race;
+            }
         }
     }
 
@@ -1743,8 +1812,9 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
     }
 
     /**
-     * 列表投影字段集必须等于：内置列 + 当前启用的类型基础字段 + 当前型号分配的扩展字段。
-     * 多出来的已停用基础字段、缺了的扩展字段（如 opcode）都视为过期，打开页面时自动重建。
+     * 列表投影必须和现在的字段一致：内置列 + 当前启用的类型基础字段 + 当前型号分配的扩展字段。
+     * 编码还在不够。已经离开基础字段、只留在某个型号上的栏，投影里不得再标成基础字段，类型也必须是现在的类型。
+     * 只比编码时，基础字段删了、型号分配还在，配置里会继续把旧的「基础字段 + 文本」当成可勾项。
      */
     private boolean isEntityListProjectionFieldSetStale(
             String componentInterface, String componentCode, String dataKind, String entityTypeCode) {
@@ -1757,26 +1827,24 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
         if (!StringUtils.hasText(componentInterface) || !StringUtils.hasText(entityTypeCode)) {
             return false;
         }
-        Set<String> expectedKeys = new LinkedHashSet<>(BUILTIN_BASE_DISPLAY_KEYS);
-        List<EntityTypeBaseFieldDO> typeBaseFields =
-                entityTypeBaseFieldMapper.selectByEntityTypeCode(entityTypeCode.trim());
-        if (typeBaseFields != null) {
-            for (EntityTypeBaseFieldDO baseField : typeBaseFields) {
-                if (baseField != null && StringUtils.hasText(baseField.getFieldCode())) {
-                    expectedKeys.add(baseField.getFieldCode().trim());
-                }
-            }
-        }
-        expectedKeys.addAll(collectFieldMeta(entityTypeCode.trim()).keySet());
+        String code = entityTypeCode.trim();
+        LinkedHashMap<String, Map<String, Object>> expectedMeta = collectFieldMeta(code);
+        mergeBusinessBaseFieldMeta(code, expectedMeta);
+        EntityTypeDO entityType = entityTypeMapper.selectByCode(code);
+        ensureBuiltinDisplayField(expectedMeta, "id",
+                EntityTypeFieldLabelHelper.resolveLabel(entityType, "id", "ID"), 0);
+        ensureBuiltinDisplayField(expectedMeta, "name",
+                EntityTypeFieldLabelHelper.resolveLabel(entityType, "name", "名称"), 1);
+        ensureBuiltinDisplayField(expectedMeta, "code",
+                EntityTypeFieldLabelHelper.resolveLabel(entityType, "code", "编码"), 2);
         try {
             JsonNode root = objectMapper.readTree(componentInterface.trim());
             JsonNode fields = root.path("getList").path("fields");
             if (!fields.isArray()) {
-                return !expectedKeys.isEmpty();
+                return !expectedMeta.isEmpty();
             }
             Set<String> projectedKeys = new HashSet<>();
-            Map<String, String> fieldLabels = EntityTypeFieldLabelHelper.readLabels(
-                    entityTypeMapper.selectByCode(entityTypeCode.trim()));
+            Map<String, String> fieldLabels = EntityTypeFieldLabelHelper.readLabels(entityType);
             for (JsonNode field : fields) {
                 if (field == null || !field.isObject()) {
                     continue;
@@ -1789,18 +1857,44 @@ public class BusinessCapabilityServiceImpl implements BusinessCapabilityService 
                     continue;
                 }
                 projectedKeys.add(fieldKey);
+                Map<String, Object> expected = expectedMeta.get(fieldKey);
+                if (expected == null || isProjectedFieldMarkStale(field, expected)) {
+                    return true;
+                }
                 String expectedLabel = fieldLabels.get(fieldKey);
                 if (StringUtils.hasText(expectedLabel)
                         && !expectedLabel.equals(field.path("label").asText("").trim())) {
                     return true;
                 }
             }
-            return !projectedKeys.equals(expectedKeys);
+            return !projectedKeys.equals(expectedMeta.keySet());
         } catch (Exception ex) {
             log.warn("[isEntityListProjectionFieldSetStale][解析失败，跳过过期判定][entityTypeCode={}][componentCode={}]",
                     entityTypeCode, componentCode, ex);
             return false;
         }
+    }
+
+    /**
+     * 投影这一列的基础标记或类型和当前字段定义不一致。
+     * 基础字段页已经没有的等级，不能再标 baseField=true，也不能继续写成文本。
+     */
+    static boolean isProjectedFieldMarkStale(JsonNode field, Map<String, Object> expected) {
+        if (field == null || expected == null) {
+            return true;
+        }
+        boolean expectedBase = Boolean.TRUE.equals(expected.get("baseField"));
+        boolean projectedBase = field.path("baseField").isBoolean() && field.path("baseField").booleanValue();
+        if (!field.path("baseField").isBoolean() || projectedBase != expectedBase) {
+            return true;
+        }
+        String expectedType = normalizeProjectedFieldType(expected.get("fieldType"));
+        String projectedType = normalizeProjectedFieldType(field.path("fieldType").asText(""));
+        return !expectedType.equals(projectedType);
+    }
+
+    private static String normalizeProjectedFieldType(Object raw) {
+        return raw == null ? "" : String.valueOf(raw).trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     private String resolveProjectionFieldLabel(Map<String, String> fieldLabels, String fieldKey, Object fallback) {

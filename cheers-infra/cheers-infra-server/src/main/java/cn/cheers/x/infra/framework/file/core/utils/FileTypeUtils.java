@@ -82,9 +82,8 @@ public class FileTypeUtils {
         // 设置 header 和 contentType
         String mineType = getMineType(content, filename);
         response.setContentType(mineType);
-        // 设置内容显示、下载文件名：https://www.cnblogs.com/wq-9/articles/12165056.html
-        if (isImage(mineType)) {
-            // 参见 https://github.com/YunaiV/ruoyi-vue-pro/issues/692 讨论
+        // 图片和 PDF 要在页面里的框中直接打开。attachment 会让预览框空白，并改成下载。
+        if (isImage(mineType) || isInlineDocument(mineType)) {
             response.setHeader("Content-Disposition", "inline;filename=" + HttpUtils.encodeUtf8(filename));
         } else {
             response.setHeader("Content-Disposition", "attachment;filename=" + HttpUtils.encodeUtf8(filename));
@@ -106,6 +105,11 @@ public class FileTypeUtils {
      */
     public static boolean isImage(String mineType) {
         return StrUtil.startWith(mineType, "image/");
+    }
+
+    /** PDF 在预览框里打开，不作为附件下载。 */
+    public static boolean isInlineDocument(String mineType) {
+        return StrUtil.equalsIgnoreCase(mineType, "application/pdf");
     }
 
 }

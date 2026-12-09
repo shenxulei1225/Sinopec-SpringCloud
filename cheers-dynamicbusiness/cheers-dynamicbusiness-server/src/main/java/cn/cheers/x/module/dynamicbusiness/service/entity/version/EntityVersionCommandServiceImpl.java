@@ -6,6 +6,7 @@ import cn.cheers.x.module.dynamicbusiness.dal.dataobject.entity.EntityDO;
 import cn.cheers.x.module.dynamicbusiness.dal.repository.entity.EntityRepository;
 import cn.cheers.x.module.dynamicbusiness.service.entity.core.EntityCoreService;
 import cn.cheers.x.module.dynamicbusiness.service.entitytype.EntityTypeCapabilityService;
+import cn.cheers.x.module.dynamicbusiness.service.operation.BusinessOperationService;
 import jakarta.annotation.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,7 +22,9 @@ import java.util.Map;
 /**
  * 通用实体版本命令实现。
  *
- * <p>固定口径：publish_status 只承载「UNPUBLISHED / PUBLISHED」。</p>
+ * <p>管什么：保存到指定版本，以及决定同一业务编码下哪几个版本要发布或撤回。</p>
+ * <p>不管什么：发布状态本身。发布和撤回由业务操作写入。</p>
+ * <p>禁止：在发布和撤回里用 SQL 改发布状态。保存到版本只把目标写成未发布，作为这一版的初始状态。</p>
  */
 @Service
 public class EntityVersionCommandServiceImpl implements EntityVersionCommandService {
@@ -37,6 +40,8 @@ public class EntityVersionCommandServiceImpl implements EntityVersionCommandServ
     private JdbcTemplate jdbcTemplate;
     @Resource
     private EntityTypeCapabilityService entityTypeCapabilityService;
+    @Resource
+    private BusinessOperationService businessOperationService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -53,6 +58,7 @@ public class EntityVersionCommandServiceImpl implements EntityVersionCommandServ
         ensureVersionColumns(sourceRow, identity.entityTypeCode());
 
         sourceRow.put("version_no", versionNo);
+        // 保存不发布。目标版本从「未发布」开始，以后的发布和撤回走业务操作。
         sourceRow.put("publish_status", STATUS_UNPUBLISHED);
         sourceRow.put("update_time", new Timestamp(System.currentTimeMillis()));
 
@@ -83,14 +89,7 @@ public class EntityVersionCommandServiceImpl implements EntityVersionCommandServ
         if (targetId == null) {
             throw new ServiceException(404, "未找到可发布版本：version_no=" + versionNo);
         }
-        jdbcTemplate.update(
-                "UPDATE " + table + " SET publish_status = ? WHERE tenant_id = ? AND code = ? AND deleted = false",
-                STATUS_UNPUBLISHED, identity.tenantId(), identity.code()
-        );
-        jdbcTemplate.update(
-                "UPDATE " + table + " SET publish_status = ? WHERE id = ? AND tenant_id = ? AND deleted = false",
-                STATUS_PUBLISHED, targetId, identity.tenantId()
-        );
+        apply(identity.entityTypeCode(), VersionPublishPlan.publish(targetId, loadVersionRows(table, identity)));
     }
 
     @Override
@@ -98,10 +97,7 @@ public class EntityVersionCommandServiceImpl implements EntityVersionCommandServ
     public void unpublish(String entityTypeCode, long currentEntityId) {
         EntityIdentity identity = resolveIdentity(entityTypeCode, currentEntityId, "撤回发布");
         String table = entityRepository.resolvePhysicalTableName(identity.entityTypeCode());
-        jdbcTemplate.update(
-                "UPDATE " + table + " SET publish_status = ? WHERE tenant_id = ? AND code = ? AND deleted = false",
-                STATUS_UNPUBLISHED, identity.tenantId(), identity.code()
-        );
+        apply(identity.entityTypeCode(), VersionPublishPlan.unpublish(loadVersionRows(table, identity)));
     }
 
     @Override
@@ -129,6 +125,30 @@ public class EntityVersionCommandServiceImpl implements EntityVersionCommandServ
             out.add(item);
         }
         return out;
+    }
+
+    private List<VersionPublishPlan.Row> loadVersionRows(String table, EntityIdentity identity) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT id, publish_status FROM " + table
+                        + " WHERE tenant_id = ? AND code = ? AND deleted = false",
+                identity.tenantId(), identity.code());
+        List<VersionPublishPlan.Row> out = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (!(row.get("id") instanceof Number id)) {
+                continue;
+            }
+            Object status = row.get("publish_status");
+            out.add(new VersionPublishPlan.Row(id.longValue(), status == null ? "" : String.valueOf(status)));
+        }
+        return out;
+    }
+
+    /** 按计划逐条调用业务操作。每条记录的发布状态只由那一次操作写入。 */
+    private void apply(String entityTypeCode, List<VersionPublishPlan.Step> steps) {
+        for (VersionPublishPlan.Step step : steps) {
+            businessOperationService.executeInternal(
+                    entityTypeCode, step.id(), step.operationCode(), Map.of());
+        }
     }
 
     private EntityIdentity resolveIdentity(String entityTypeCode, long currentEntityId, String actionLabel) {

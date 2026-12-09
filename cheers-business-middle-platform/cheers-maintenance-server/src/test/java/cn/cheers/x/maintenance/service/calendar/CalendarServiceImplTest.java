@@ -4,16 +4,19 @@ import cn.cheers.x.framework.common.exception.ServiceException;
 import cn.cheers.x.framework.common.pojo.CommonResult;
 import cn.cheers.x.maintenance.api.ScheduleRunApi;
 import cn.cheers.x.maintenance.controller.admin.vo.calendar.CalendarExpandReqVO;
+import cn.cheers.x.maintenance.controller.admin.vo.calendar.CalendarTriggerReqVO;
 import cn.cheers.x.maintenance.dal.dataobject.CalendarEntryDO;
 import cn.cheers.x.maintenance.dal.dataobject.HandbookDO;
 import cn.cheers.x.maintenance.dal.mysql.CalendarEntryMapper;
 import cn.cheers.x.maintenance.dal.mysql.HandbookMapper;
 import cn.cheers.x.maintenance.enums.HandbookStatusEnum;
 import cn.cheers.x.maintenance.framework.config.MaintenanceCalendarProperties;
+import cn.cheers.x.module.platform.contract.dto.schedule.ScheduleRunRequest;
 import cn.cheers.x.module.platform.contract.dto.schedule.ScheduleRunResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -67,9 +70,24 @@ class CalendarServiceImplTest {
         when(scheduleRunApi.run(any())).thenReturn(CommonResult.success(ScheduleRunResponse.builder()
                 .runtimeJobId("job-1").workOrderIds(List.of(9L)).build()));
 
-        calendarService.trigger(5L);
+        calendarService.trigger(5L, dispatchReq());
+        ArgumentCaptor<ScheduleRunRequest> captor = ArgumentCaptor.forClass(ScheduleRunRequest.class);
+        verify(scheduleRunApi).run(captor.capture());
+        assertEquals(8L, captor.getValue().getAssigneeTeamId());
+        assertEquals(9L, captor.getValue().getFacilityId());
         verify(calendarEntryMapper).updateById(argThat((CalendarEntryDO u) ->
                 CalendarServiceImpl.STATUS_TRIGGERED.equals(u.getStatus()) && "job-1".equals(u.getRuntimeJobId())));
+    }
+
+    @Test
+    @DisplayName("trigger 不带班组和场站 → 失败且不调用排程")
+    void trigger_missingTeamAndFacility() {
+        when(calendarEntryMapper.selectById(5L)).thenReturn(CalendarEntryDO.builder()
+                .id(5L).status(CalendarServiceImpl.STATUS_PLANNED).build());
+        ServiceException ex = assertThrows(ServiceException.class, () -> calendarService.trigger(5L, null));
+        assertEquals("请选择派单班组", ex.getMessage());
+        verify(scheduleRunApi, never()).run(any());
+        verify(calendarEntryMapper, never()).updateById(any(CalendarEntryDO.class));
     }
 
     @Test
@@ -78,6 +96,14 @@ class CalendarServiceImplTest {
         when(calendarEntryMapper.selectById(5L)).thenReturn(CalendarEntryDO.builder()
                 .id(5L).status(CalendarServiceImpl.STATUS_PLANNED).build());
         when(calendarProperties.getSchedulingMode()).thenReturn(null);
-        assertThrows(ServiceException.class, () -> calendarService.trigger(5L));
+        assertThrows(ServiceException.class, () -> calendarService.trigger(5L, dispatchReq()));
+        verify(scheduleRunApi, never()).run(any());
+    }
+
+    private static CalendarTriggerReqVO dispatchReq() {
+        CalendarTriggerReqVO req = new CalendarTriggerReqVO();
+        req.setAssigneeTeamId(8L);
+        req.setFacilityId(9L);
+        return req;
     }
 }

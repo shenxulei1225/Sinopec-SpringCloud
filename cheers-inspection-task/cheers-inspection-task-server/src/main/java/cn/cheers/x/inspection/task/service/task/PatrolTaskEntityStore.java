@@ -13,6 +13,8 @@ import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityPageReqDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRespDTO;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityRpcDtoSupport;
 import cn.cheers.x.module.dynamicbusiness.api.entity.dto.EntityWriteReqDTO;
+import cn.cheers.x.module.dynamicbusiness.api.operation.BusinessOperationRpcApi;
+import cn.cheers.x.module.dynamicbusiness.api.operation.dto.BusinessOperationExecuteReqDTO;
 import cn.cheers.x.module.platform.contract.dto.slot.ScheduleSlotDTO;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,9 +32,14 @@ import java.util.Map;
  * <p>保存草稿把勾选的被巡检设备和检查项写入 FLD-TSK-019（JSON 文本），不新写步骤图。
  * 更新草稿必须把已有步骤图和已保存路线原样写回，禁止冲掉第 3 步已生成的树。
  * 步骤图按 LONG_TEXT 存 JSON 文本，禁止把 Map 直接塞进列。
- * <p>所属设施 FLD-TSK-024 是引用字段，必须写成 {entityTypeCode,id}，禁止写裸数字。
+ * <p>右上角选中的站要同时写入两处，都写成 {entityTypeCode,id}，禁止写裸数字。
+ * 所属场站 facility_id 是这条任务的归属和任务表上的列，新建时缺了会被拒「缺少归属字段：facility_id」。
+ * 所属设施 FLD-TSK-024 是型号上的引用，用来把任务挂到这座站的分类。
+ * 读的时候先认所属场站，没有再认所属设施。
  * <p>起点终点、进度、执行设备、试排、已保存路线、步骤图按巡检方式分格，互不覆盖。
  * 当前巡检方式只表示现在在看、生成时用哪一格。对象勾选和排期模板仍是全任务一份。
+ * <p>管理状态 manage_status 只走业务操作（新建效果 / publish_generate / abort_disable / rollback_draft），
+ * 禁止再用 updateEntityFields 改这个字段。
  * <p>禁止：再写入固定表 inspection_task；读路径猜巡检方式；换方式时冲掉另一方式已写下的格子。
  */
 @Component
@@ -44,10 +51,19 @@ public class PatrolTaskEntityStore {
     public static final String FIELD_DOMAIN = "FLD-TSK-003";
     /** 所有任务业务域共用的底座管理状态。旧 FLD-TSK-022 只由迁移读取。 */
     public static final String FIELD_MANAGE_STATUS = "manage_status";
+    /** 生成任务成功后启用。 */
+    public static final String OP_PUBLISH_GENERATE = "publish_generate";
+    /** 停用任务（中止编排）。 */
+    public static final String OP_ABORT_DISABLE = "abort_disable";
+    /** 生成失败或回退时回到草稿。 */
+    public static final String OP_ROLLBACK_DRAFT = "rollback_draft";
     public static final String FIELD_SCHEDULE = "FLD-TSK-018";
     public static final String FIELD_CONTENT = "FLD-TSK-019";
     public static final String FIELD_RESOURCE = "FLD-TSK-020";
+    /** 型号上的所属设施。把任务挂到这座站的分类。 */
     public static final String FIELD_FACILITY = "FLD-TSK-024";
+    /** 任务归属「所属场站」。数据范围和任务表这一列只认这个编码。 */
+    public static final String FIELD_OWNING_FACILITY = "facility_id";
     public static final String FACILITY_TYPE = "facility";
     public static final String FIELD_ROUTE = "FLD-TSK-027";
     public static final String FIELD_ITEMS = "FLD-TSK-031";
@@ -97,6 +113,7 @@ public class PatrolTaskEntityStore {
     public static final String EMPTY_SCHEDULE = "{\"items\":[],\"version\":1}";
 
     private final EntityRpcApi entityRpcApi;
+    private final BusinessOperationRpcApi businessOperationRpcApi;
     private final ObjectMapper objectMapper;
 
     public Long createDraft(InspectionTaskCreateReqVO req) {
@@ -120,7 +137,7 @@ public class PatrolTaskEntityStore {
                 req.getConflictStrategy(), req.getTaskGapMinutes(),
                 req.getAllowShiftExisting(), req.getMaxShiftMinutes(),
                 null, null, null, req.getTaskPreparation());
-        fields.put(FIELD_MANAGE_STATUS, "draft");
+        // manage_status=draft 由目录默认「新建」业务操作效果写入，禁止在这里直写状态字段。
         write.setFields(fields);
         return requireId(entityRpcApi.createEntity(write), "创建总任务失败");
     }
@@ -175,7 +192,7 @@ public class PatrolTaskEntityStore {
                 allowShiftToWrite, maxShiftToWrite,
                 existingBag.get(FIELD_STEP_TREE), existingBag.get(FIELD_ROUTE), existingDraft,
                 preparationToWrite);
-        fields.put(FIELD_MANAGE_STATUS, firstText(existingBag.get(FIELD_MANAGE_STATUS)));
+        // 不回写 manage_status：状态字段只走业务操作，默认「修改」也不能改。
         write.setFields(fields);
         requireOk(entityRpcApi.updateEntityFields(write), "更新总任务失败");
     }
@@ -205,20 +222,26 @@ public class PatrolTaskEntityStore {
         if (patch.isEmpty()) {
             throw ServiceExceptionUtil.invalidParamException("编排状态补丁不能为空");
         }
-        mergeDraftFields(taskId, patch, Map.of(FIELD_MANAGE_STATUS, "enabled"));
+        mergeDraftFields(taskId, patch);
+        // 真正生成成功才启用；效果可空，状态由业务操作 to_state 写入。
+        if (Boolean.TRUE.equals(orchestrationCommitted)) {
+            executeManageStatusOp(taskId, OP_PUBLISH_GENERATE, "启用总任务失败");
+        }
     }
 
     /**
-     * 这次生成没有走完：收掉已生成标记和作业号，列表回到草稿。
-     * 试排、路线、步骤图留下，用户可以再点生成。不把「有作业号但标记为 false」显示成已停用。
+     * 这次生成没有走完：收掉已生成标记和作业号。
+     * 哪些待执行还属于这条任务要留下。下次更新靠这份对照，把还没开跑的换成新计划。
+     * 不在这里删待执行。已经开跑的不能动。
+     * 试排、路线、步骤图留下，用户可以再点更新。不把「有作业号但标记为 false」显示成已停用。
      */
     public void clearGeneratedMark(Long taskId) {
         Map<String, Object> patch = new LinkedHashMap<>();
         patch.put(DRAFT_KEY_ORCHESTRATION_COMMITTED, Boolean.FALSE);
         patch.put(DRAFT_KEY_RUNTIME_JOB, null);
         patch.put(DRAFT_KEY_COMMITTED_MEANS, null);
-        patch.put(DRAFT_KEY_PENDING_EXECUTION_BY_SLOT, new LinkedHashMap<>());
-        mergeDraftFields(taskId, patch, Map.of(FIELD_MANAGE_STATUS, "draft"));
+        mergeDraftFields(taskId, patch);
+        executeManageStatusOp(taskId, OP_ROLLBACK_DRAFT, "回退总任务草稿失败");
     }
 
     /**
@@ -290,8 +313,9 @@ public class PatrolTaskEntityStore {
         write.setId(taskId);
         write.setEntityTypeCode(TASK_TYPE);
         write.setModelCode(MODEL_PATROL);
-        write.setFields(Map.of(FIELD_DRAFT, draft, FIELD_MANAGE_STATUS, "disabled"));
+        write.setFields(Map.of(FIELD_DRAFT, draft));
         requireOk(entityRpcApi.updateEntityFields(write), "清除试排状态失败");
+        executeManageStatusOp(taskId, OP_ABORT_DISABLE, "停用总任务失败");
     }
 
     /**
@@ -657,6 +681,7 @@ public class PatrolTaskEntityStore {
         fields.put(FIELD_SCHEDULE, resolveScheduleField(scheduleConfig));
         if (facilityId != null) {
             fields.put(FIELD_FACILITY, facilityRef(facilityId));
+            fields.put(FIELD_OWNING_FACILITY, facilityRef(facilityId));
         }
         if (content != null) {
             // LONG_TEXT 只收 JSON 文本；禁止塞 POJO，否则勾选设备落不进总任务
@@ -748,7 +773,7 @@ public class PatrolTaskEntityStore {
                 entity.getId(),
                 EntityRpcDtoSupport.readName(entity),
                 text(bag.get(FIELD_DOMAIN)),
-                asLong(bag.get(FIELD_FACILITY)),
+                asLong(firstFacility(bag)),
                 means,
                 asContent(bag.get(FIELD_CONTENT)),
                 asBinding(PatrolMeansKeyedSupport.readSlice(draft.get("executionDeviceBinding"), means, unwrappedOwner)),
@@ -1069,7 +1094,15 @@ public class PatrolTaskEntityStore {
     }
 
     /**
-     * 所属设施只认设施台账引用。写路径交给实体关联同步，读路径只取 id。
+     * 读这条任务属于哪座站。先认所属场站，没有再认型号上的所属设施。
+     */
+    private static Object firstFacility(Map<String, Object> bag) {
+        Object owning = bag.get(FIELD_OWNING_FACILITY);
+        return owning != null ? owning : bag.get(FIELD_FACILITY);
+    }
+
+    /**
+     * 所属场站、所属设施都只认设施台账引用。写路径交给实体关联同步，读路径只取 id。
      */
     private static Map<String, Object> facilityRef(long facilityId) {
         Map<String, Object> ref = new LinkedHashMap<>(2);
@@ -1122,6 +1155,17 @@ public class PatrolTaskEntityStore {
             throw ServiceExceptionUtil.invalidParamException(
                     result != null && StringUtils.hasText(result.getMsg()) ? result.getMsg() : gap);
         }
+    }
+
+    /**
+     * 管理状态只走业务操作可信入口。内容字段仍用 EntityRpcApi。
+     */
+    private void executeManageStatusOp(Long taskId, String operationCode, String gap) {
+        BusinessOperationExecuteReqDTO req = new BusinessOperationExecuteReqDTO();
+        req.setEntityTypeCode(TASK_TYPE);
+        req.setEntityId(taskId);
+        req.setOperationCode(operationCode);
+        requireOk(businessOperationRpcApi.executeInternal(req), gap);
     }
 
     private static Boolean readOrchestrationCommittedFromDraft(Map<String, Object> draft) {

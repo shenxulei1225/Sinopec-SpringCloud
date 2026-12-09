@@ -7,7 +7,7 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
 @SpringBootApplication
 @EnableFeignClients(basePackages = {
         "cn.cheers.x.maintenance.api",
-        "cn.cheers.x.workorder.api"
+        "cn.cheers.x.module.dynamicbusiness.api.workorder"
 })
 public class MaintenanceServerApplication {
 

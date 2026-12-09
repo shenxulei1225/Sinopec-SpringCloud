@@ -72,4 +72,20 @@ public class NotifyMessageServiceImpl implements NotifyMessageService {
         return notifyMessageMapper.updateListRead(userId, userType);
     }
 
+    @Override
+    public List<NotifyMessageDO> listDelivery(String templateCode, Collection<Long> userIds, String accessNumber) {
+        if (templateCode == null || templateCode.isBlank() || userIds == null || userIds.isEmpty()
+                || accessNumber == null || accessNumber.isBlank()) {
+            return List.of();
+        }
+        List<NotifyMessageDO> matched = new java.util.ArrayList<>();
+        for (NotifyMessageDO message : notifyMessageMapper.selectByTemplateAndUsers(templateCode, userIds)) {
+            Object number = message.getTemplateParams() == null ? null : message.getTemplateParams().get("accessNumber");
+            if (number != null && accessNumber.equals(String.valueOf(number).trim())) {
+                matched.add(message);
+            }
+        }
+        return matched;
+    }
+
 }

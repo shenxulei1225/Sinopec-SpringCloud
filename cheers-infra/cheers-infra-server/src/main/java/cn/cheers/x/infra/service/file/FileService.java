@@ -86,4 +86,10 @@ public interface FileService {
      */
     byte[] getFileContent(Long configId, String path) throws Exception;
 
+    /**
+     * 下载时给浏览器的文件名。用上传时记下的原名。
+     * 没有记录时只用路径最后一段，不用整段目录。
+     */
+    String resolveDownloadName(Long configId, String path);
+
 }
