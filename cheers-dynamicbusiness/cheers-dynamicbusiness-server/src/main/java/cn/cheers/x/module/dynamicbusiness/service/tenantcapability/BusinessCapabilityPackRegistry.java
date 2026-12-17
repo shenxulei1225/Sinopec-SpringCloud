@@ -153,7 +153,7 @@ public final class BusinessCapabilityPackRegistry {
         register(new BusinessCapabilityPackDefinition(
                 "work-management",
                 "作业管理",
-                "作业申请、许可证类型、标准作业库、人员资质、单位资质、外部施工单位、外部施工人员、抢修方案、作业许可、作业票和现场作业记录。场站作业、管线作业和抢修都走这里",
+                "作业申请、许可证类型、标准作业规程、人员资质、单位资质、外部施工单位、外部施工人员、抢修方案、作业许可、作业票和现场作业记录。场站作业、管线作业和抢修都走这里",
                 List.of(
                         "work-apply",
                         "work-permit-type",
@@ -284,6 +284,32 @@ public final class BusinessCapabilityPackRegistry {
                         "customer",
                         "billing"),
                 List.of("facility")));
+        register(new BusinessCapabilityPackDefinition(
+                "quant-stock",
+                "量化选股",
+                "行情中心、市场地图、智能选股、个股行情、策略中心、策略回测、基本面分析、自选与监控、数据与系统、数据源。量化分析模型和调仓仍开通，不单列在顶栏。数据源只保存本业务的外部令牌，不进平台配置。目录已经在本租户时不改字段、不补型号",
+                List.of(
+                        "quant-home",
+                        "quant-map",
+                        "quant-screen",
+                        "quant-analysis",
+                        "quant-strategy",
+                        "quant-backtest",
+                        "quant-fundamental",
+                        "quant-watch",
+                        "quant-data",
+                        "quant-data-source",
+                        "quant-model",
+                        "quant-rebalance"),
+                List.of(
+                        "quant_security",
+                        "quant_trade_calendar",
+                        "quant_daily_bar",
+                        "quant_financial_report",
+                        "quant_strategy",
+                        "quant_screen_result",
+                        "quant_backtest",
+                        "quant_rebalance")));
         register(new BusinessCapabilityPackDefinition(
                 "platform-extensions",
                 "平台配置",

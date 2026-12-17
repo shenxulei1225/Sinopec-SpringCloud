@@ -1724,7 +1724,7 @@ public class EntitySceneQueryServiceImpl implements EntitySceneQueryService {
             if (!StringUtils.hasText(column)) {
                 return null;
             }
-            Object value = filter.getValue();
+            Object value = entityDedicatedColumnService.bindFilterValue(fieldType, filter.getValue());
             if ("IN".equals(op) || "NOT_IN".equals(op)) {
                 List<Object> values = normalizeFilterInValues(value);
                 // IN 空集 → 无命中；NOT_IN 空集 → 不过滤（仍下推，由仓储跳过条件）

@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * 还没保存过菜单时，各租户顶栏共用的排法。
- * 负责：按已开通页面排出一级名称和下面的页面。管线管理下面是管线、管网管理、管线构筑物。管廊管理下面分设备、构筑物、管线、客户管理。安防下面再分人防、通信、技防。告警记录、告警规则、告警策略、告警联动排在告警管理。某一组一页都没开通时，这一级不出现。
+ * 负责：按已开通页面排出一级名称和下面的页面。行情中心、市场地图、智能选股、个股行情、策略中心、策略回测、基本面分析、自选与监控、数据与系统、数据源各自是一级页面。量化分析模型和调仓不单列在顶栏。管线管理下面是管线、管网管理、管线构筑物。管廊管理下面分设备、构筑物、管线、客户管理。安防下面再分人防、通信、技防。告警记录、告警规则、告警策略、告警联动排在告警管理。某一组一页都没开通时，这一级不出现。
  * 不负责：写入租户菜单表。租户管理员以后在菜单管理里改的顺序，以他保存的那份为准。
  * 平台扩展配置、系统账号、站场地理信息核对不在这份排法里。要给某个租户看时，再从菜单管理拖进去。
  * 维修任务、维修排期、维修记录不单列。维修过程在工单里，设备上看到的是维修工单。
@@ -29,6 +29,16 @@ final class TenantPortalMenuTemplate {
 
     /** 一级顺序。自己就是页面的，下面不再挂页面。 */
     private static final List<Slot> SLOTS = List.of(
+            Slot.page("行情中心", "quant-home"),
+            Slot.page("市场地图", "quant-map"),
+            Slot.page("智能选股", "quant-screen"),
+            Slot.page("个股行情", "quant-analysis"),
+            Slot.page("策略中心", "quant-strategy"),
+            Slot.page("策略回测", "quant-backtest"),
+            Slot.page("基本面分析", "quant-fundamental"),
+            Slot.page("自选与监控", "quant-watch"),
+            Slot.page("数据与系统", "quant-data"),
+            Slot.page("数据源", "quant-data-source"),
             Slot.page("场站实时监控", "live-monitor"),
             Slot.group("管线管理",
                     Slot.page("管线", "line-pipeline"),

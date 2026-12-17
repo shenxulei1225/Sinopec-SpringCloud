@@ -11,6 +11,43 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TenantPortalMenuServiceImplTest {
 
     @Test
+    void quantPagesAreTopLevelAndRankingStaysOffTheBar() {
+        List<TenantPortalMenuNode> nodes = TenantPortalMenuServiceImpl.generate(List.of(
+                group("quant-stock", "量化选股",
+                        page("quant-home", "行情中心"),
+                        page("quant-screen", "智能选股"),
+                        page("quant-model", "量化分析模型"))
+        ));
+        assertEquals(List.of("行情中心", "智能选股"),
+                nodes.stream().map(TenantPortalMenuNode::title).toList());
+        assertEquals(List.of("quant-home", "quant-screen"),
+                nodes.stream().map(TenantPortalMenuNode::pageCode).toList());
+        assertTrue(nodes.stream().allMatch(node -> node.children().isEmpty()));
+    }
+
+    @Test
+    void quantMenuListsTenTopLevelModules() {
+        List<TenantPortalMenuNode> nodes = TenantPortalMenuServiceImpl.generate(List.of(
+                group("quant-stock", "量化选股",
+                        page("quant-home", "行情中心"),
+                        page("quant-map", "市场地图"),
+                        page("quant-screen", "智能选股"),
+                        page("quant-analysis", "个股行情"),
+                        page("quant-strategy", "策略中心"),
+                        page("quant-backtest", "策略回测"),
+                        page("quant-fundamental", "基本面分析"),
+                        page("quant-watch", "自选与监控"),
+                        page("quant-data", "数据与系统"),
+                        page("quant-data-source", "数据源"),
+                        page("quant-model", "量化分析模型"),
+                        page("quant-rebalance", "调仓"))
+        ));
+        assertEquals(List.of("行情中心", "市场地图", "智能选股", "个股行情", "策略中心", "策略回测", "基本面分析", "自选与监控", "数据与系统", "数据源"),
+                nodes.stream().map(TenantPortalMenuNode::title).toList());
+        assertTrue(nodes.stream().allMatch(node -> node.children().isEmpty()));
+    }
+
+    @Test
     void liveMonitorIsItselfALevelOnePage() {
         List<TenantPortalMenuNode> nodes = TenantPortalMenuServiceImpl.generate(List.of(
                 group("station-live-monitor", "场站实时监控", page("live-monitor", "场站实时监控"))

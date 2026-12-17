@@ -173,6 +173,23 @@ public final class PageCatalogBinding {
                 rule("department", Set.of("maintain-dept")),
                 rule("user_account", Set.of("maintain-user"))));
         one(pages, "duty-management", "duty_post");
+        // 行情、市场地图、选股、个股行情、基本面、自选和数据页只读行情目录。模型页查看同样只读行情。确认保存才写策略和选股结果。
+        share(pages, List.of(
+                "quant_security", "quant_daily_bar", "quant_trade_calendar", "quant_financial_report"),
+                "quant-home", "quant-map", "quant-screen", "quant-analysis", "quant-fundamental", "quant-watch", "quant-data");
+        pages.put("quant-model", List.of(
+                rule("quant_security", Set.of()),
+                rule("quant_daily_bar", Set.of()),
+                rule("quant_trade_calendar", Set.of()),
+                rule("quant_financial_report", Set.of()),
+                rule("quant_strategy", Set.of("confirm")),
+                rule("quant_screen_result", Set.of("confirm"))));
+        pages.put("quant-strategy", List.of(
+                rule("quant_strategy", Set.of()),
+                rule("quant_screen_result", Set.of())));
+        one(pages, "quant-backtest", "quant_backtest");
+        one(pages, "quant-rebalance", "quant_rebalance");
+        // 数据源页只读写自己的外部数据源，不挂行情目录，也不写邮箱账号。
         return Map.copyOf(pages);
     }
 

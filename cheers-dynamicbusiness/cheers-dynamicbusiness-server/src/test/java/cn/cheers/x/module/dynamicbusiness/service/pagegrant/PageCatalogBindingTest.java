@@ -36,6 +36,20 @@ class PageCatalogBindingTest {
     }
 
     @Test
+    void quantHomeViewOnlyQueriesMarketCatalogs() {
+        List<CatalogRoleGrantItem> grants = derive("quant-home", "view");
+        assertThat(codesOf(grants)).contains("quant_security", "quant_daily_bar", "quant_financial_report");
+        assertThat(operations("quant_security", grants)).containsExactly("query");
+        assertThat(codesOf(derive("quant-strategy", "view"))).contains("quant_strategy", "quant_screen_result");
+        assertThat(operations("quant_financial_report", derive("quant-model", "view"))).containsExactly("query");
+        List<CatalogRoleGrantItem> confirmed = derive("quant-model", "view", "confirm");
+        assertThat(operations("quant_strategy", confirmed)).contains("query", "create");
+        assertThat(operations("quant_security", confirmed)).containsExactly("query");
+        assertThat(operations("quant_rebalance", derive("quant-rebalance", "view"))).containsExactly("query");
+        assertThat(operations("quant_rebalance", derive("quant-rebalance", "view", "confirm"))).contains("create");
+    }
+
+    @Test
     void organizationSplitsDepartmentAndPersonWrites() {
         List<CatalogRoleGrantItem> grants = derive("organization", "view", "maintain-dept");
         assertThat(operations("organization", grants)).containsExactly("query");

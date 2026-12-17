@@ -46,7 +46,7 @@ import java.util.Set;
  *
  * <p><b>管什么</b>：固定列读写；读出时把 JDBC jsonb 驱动值收成业务可用的 JSON（数组/对象），
  * DATE/DATETIME 收成接口字符串（{@code yyyy-MM-dd} / {@code yyyy-MM-dd HH:mm:ss}），
- * 再进入 {@code dedicatedBaseFieldValues} / {@code baseFields}；写入时把接口字符串转
+ * 再进入 {@code dedicatedBaseFieldValues} / {@code baseFields}；写入和按日期筛选下推时，都把接口字符串转
  * {@link Date}/{@link Timestamp} 再绑库。</p>
  * <p><b>不管什么</b>：SOP/动作等业务如何解析树与参数——它们只消费已收干净的内容。</p>
  * <p><b>禁止</b>：{@code information_schema} / 探列跳过；读路径编造业务字段；把驱动包装对象泄漏给业务层；
@@ -632,6 +632,31 @@ public class EntityDedicatedColumnService {
     private static final DateTimeFormatter DB_DATE_TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DB_DATE_TIME_ISO = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
+
+    /**
+     * 列表筛选下推到日期列之前，把接口字符串收成和写入相同的 JDBC 类型。
+     * 不是日期时原样返回。空字符串不当成当天。
+     */
+    public Object bindFilterValue(String dataType, Object raw) {
+        if (raw == null || dataType == null || dataType.isBlank()) {
+            return raw;
+        }
+        String type = dataType.trim().toUpperCase(Locale.ROOT).replace('-', '_');
+        if (!"DATE".equals(type) && !"DATETIME".equals(type) && !"TIMESTAMP".equals(type)) {
+            return raw;
+        }
+        EntityTypeBaseFieldDO field = new EntityTypeBaseFieldDO();
+        field.setDataType(type);
+        field.setFieldName(type);
+        if (raw instanceof Collection<?> collection) {
+            List<Object> converted = new ArrayList<>();
+            for (Object item : collection) {
+                converted.add(toDbValue(field, item));
+            }
+            return converted;
+        }
+        return toDbValue(field, raw);
+    }
 
     /**
      * 业务值 → JDBC 参数。
