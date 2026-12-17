@@ -16,6 +16,7 @@
 | `normalize-platform-import-seeds.py` | 将 seed 中遗留拼音 entity_type_code / 拼音 dedicated_table_name 规范为英文 |
 | `entity_type_canonical.py` | 拼音→英文映射（导出与 seed 规范化共用） |
 | `platform-import/` | 标准导入包（见其中 README） |
+| `quant/` | 行情补数程序。点「同步数据」仍从 `/tmp` 启动 |
 | `flyway-repair-local.sh` | 本机 repair：重命名/改 V1 后对齐 checksum |
 
 ## 空库流程（一句话）
